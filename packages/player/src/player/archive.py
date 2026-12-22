@@ -237,5 +237,21 @@ def move_file(src: Path, dest_dir: Path, overwrite: bool = False) -> Path:
     return dest
 
 
-__all__ = ["Item", "Ingest", "UnsafeArchive", "audit_zip", "clamscan", "move_file", "save_item",
+def delete_file(src: Path, trash_dir: Path) -> Path:
+    """"Delete" a file by moving it into trash_dir. Never overwrites what is already there."""
+    src, trash_dir = Path(src), Path(trash_dir)
+    trash_dir.mkdir(parents=True, exist_ok=True)
+    if src.resolve().parent == trash_dir.resolve():
+        raise ValueError(f"'{src.name}' is already in the delete folder")
+    dest, n = trash_dir / _safe_name(src.name), 1
+    stem, suffix = dest.stem, dest.suffix
+    while dest.exists():
+        dest = trash_dir / f"{stem} ({n}){suffix}"
+        n += 1
+    shutil.move(src, dest)
+    log.info("Deleted %s -> %s", src, dest)
+    return dest
+
+
+__all__ = ["delete_file", "Item", "Ingest", "UnsafeArchive", "audit_zip", "clamscan", "move_file", "save_item",
            "looks_like_video", "IMAGE_EXTS", "VIDEO_EXTS", "MAX_IMAGE", "MAX_VIDEO"]

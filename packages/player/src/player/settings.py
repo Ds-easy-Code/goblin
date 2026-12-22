@@ -19,6 +19,7 @@ FOLDERS = (
     ("PLAYER_DEFAULT_OPEN_DIR", "Default open folder:"),
     ("PLAYER_DEFAULT_SAVE_DIR", "Default save folder:"),
     ("PLAYER_DEFAULT_MOVE_DIR", "Default move folder:"),
+    ("PLAYER_DEFAULT_DELETE_DIR", "Delete folder:"),
 )
 
 

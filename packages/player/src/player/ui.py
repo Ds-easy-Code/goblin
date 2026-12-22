@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .archive import (
-    IMAGE_EXTS, MAX_IMAGE, MAX_VIDEO, VIDEO_EXTS, Ingest, clamscan, looks_like_video, move_file, save_item,
+    IMAGE_EXTS, MAX_IMAGE, MAX_VIDEO, VIDEO_EXTS, Ingest, clamscan, looks_like_video, delete_file, move_file, save_item,
 )
 
 log = logging.getLogger("goblin.player")
@@ -412,6 +412,10 @@ class Page(QWidget):
         open_zip.setText("Open ZIP")
         open_media.setText("Open media")
         self.act_move.setText("Move")
+        self.act_delete = button(SP.SP_TrashIcon, "Delete file (Del)", self.delete_current)
+        self.act_delete.setText("Delete")
+        QShortcut(QKeySequence(Qt.Key.Key_Delete), self, activated=self.delete_current).setContext(
+            Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.label = QLabel("No files opened")
         self.label.setContentsMargins(6, 2, 6, 2)
         self.scan = QCheckBox("ClamAV")
@@ -433,7 +437,7 @@ class Page(QWidget):
         bar = QHBoxLayout(topbar)
         bar.setContentsMargins(8, 6, 8, 6)
         bar.setSpacing(4)
-        for w in (open_zip, open_media, _divider(), self.act_prev, self.act_next, self.act_move, _divider()):
+        for w in (open_zip, open_media, _divider(), self.act_prev, self.act_next, self.act_move, self.act_delete, _divider()):
             bar.addWidget(w)
         bar.addWidget(self.gallery_tools, 1)
         bar.addWidget(self.viewer.tools, 1)
@@ -480,6 +484,7 @@ class Page(QWidget):
         self.act_prev.setEnabled(not busy and self.pos > 0)
         self.act_next.setEnabled(not busy and self.pos < n - 1)
         self.act_move.setEnabled(not busy and cur is not None)
+        self.act_delete.setEnabled(not busy and cur is not None)
         self.label.setText(f"File {self.pos + 1} of {n}: {cur.name}" if cur else "No files opened")
 
     def show_gallery(self) -> None:
@@ -643,9 +648,13 @@ class Page(QWidget):
         if self.ingest or not (0 <= self.pos < len(self.queue)):
             return
         src = self.queue[self.pos]
-        if not (dest := self.pick_dir("Move to destination", "PLAYER_DEFAULT_MOVE_DIR")):
+        # A configured move folder is used directly; only ask when none is set
+        if not (dest := config.get("PLAYER_DEFAULT_MOVE_DIR") or self.pick_dir("Move to destination", "PLAYER_DEFAULT_MOVE_DIR")):
             return
         dest_dir = Path(dest)
+        if not dest_dir.is_dir():  # otherwise the file would be renamed to the folder's name
+            QMessageBox.critical(self, "Failed", f"Move folder not found:\n{dest_dir}\n\nCheck Player settings.")
+            return
         if src.resolve().parent == dest_dir.resolve():
             self.say(f"'{src.name}' is already in that folder")
             return
@@ -655,6 +664,27 @@ class Page(QWidget):
             self.pos = min(self.pos, len(self.queue) - 1)
             self.say(f"Moved '{src.name}' to {out.parent}")
             self.load_current()
+
+    def delete_current(self) -> None:
+        if self.ingest or not (0 <= self.pos < len(self.queue)):
+            return
+        src = self.queue[self.pos]
+        trash = Path(config.get("PLAYER_DEFAULT_DELETE_DIR") or output_dir("player") / "deleted")
+        if QMessageBox.question(
+                self, "Delete file", f"Delete '{src.name}'?\n\nIt will be moved to:\n{trash}",
+                defaultButton=QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        self.show_gallery()  # stops playback so the file is released
+        try:
+            out = delete_file(src, trash)
+        except (OSError, ValueError) as e:
+            log.warning("Delete failed: %s", e)
+            QMessageBox.critical(self, "Failed", str(e))
+            return
+        del self.queue[self.pos]
+        self.pos = min(self.pos, len(self.queue) - 1)
+        self.say(f"Deleted '{src.name}' (moved to {out.parent})")
+        self.load_current()
 
     def shutdown(self) -> None:
         """Stop playback and kill workers (called on window close and app quit)."""
