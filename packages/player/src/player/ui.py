@@ -18,8 +18,8 @@ from PySide6.QtGui import QColor, QIcon, QImageReader, QKeySequence, QPixmap, QS
 from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListView, QMessageBox,
-    QProgressDialog, QProxyStyle, QPushButton, QSizePolicy, QSlider, QStackedWidget, QStyle, QToolBar, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QMessageBox,
+    QProgressDialog, QProxyStyle, QPushButton, QSizePolicy, QSlider, QStackedWidget, QStyle, QVBoxLayout, QWidget,
 )
 
 from .archive import (
@@ -61,6 +61,25 @@ def _setup_logging() -> None:
     _LOGGING_READY = True
     os.environ.setdefault("QT_LOGGING_RULES", "qt.text.font.db=false;qt.gui.icc=false")  # harmless Qt chatter
     logging_setup.setup_logging()
+
+
+# palette() colours follow the system's light or dark theme
+BAR_STYLE = """
+#topbar { border-bottom: 1px solid palette(mid); }
+#topbar QPushButton { min-height: 30px; min-width: 22px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; }
+#topbar QPushButton:hover { background: palette(midlight); border-color: palette(mid); }
+#topbar QPushButton:pressed { background: palette(mid); }
+#topbar QLineEdit { min-height: 28px; padding: 0 8px; border: 1px solid palette(mid); border-radius: 6px; }
+#topbar QLineEdit:focus { border-color: palette(highlight); }
+"""
+
+
+def _divider() -> QFrame:
+    line = QFrame()
+    line.setFrameShape(QFrame.Shape.VLine)
+    line.setStyleSheet("color: palette(mid);")
+    line.setFixedHeight(22)
+    return line
 
 
 class ItemModel(QAbstractListModel):
@@ -235,30 +254,38 @@ class Viewer(QWidget):
         self.prev_btn = QPushButton(_std_icon(QStyle.StandardPixmap.SP_MediaSkipBackward), "Prev")
         self.play_btn = QPushButton(_std_icon(QStyle.StandardPixmap.SP_MediaPlay), "Play")
         self.next_btn = QPushButton(_std_icon(QStyle.StandardPixmap.SP_MediaSkipForward), "Next")
-        self.save_btn, self.name = QPushButton(_std_icon(QStyle.StandardPixmap.SP_DialogSaveButton), "Save As..."), QLabel()
+        self.save_btn, self.name = QPushButton(_std_icon(QStyle.StandardPixmap.SP_DialogSaveButton), "Save As..."), QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         self.name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        widths = []  # reserve room for the wider of "Play"/"Stop" so neighbours never shift
-        for text, icon in (("Stop", QStyle.StandardPixmap.SP_MediaStop), ("Play", QStyle.StandardPixmap.SP_MediaPlay)):
-            self.play_btn.setText(text)
-            self.play_btn.setIcon(_std_icon(icon))
-            widths.append(self.play_btn.sizeHint().width())
-        self.play_btn.setFixedWidth(max(widths))
-        top = QHBoxLayout()
-        top.addWidget(self.back_btn)
-        top.addWidget(self.name, 1)
-        for b in (self.prev_btn, self.play_btn, self.next_btn, self.save_btn):
-            top.addWidget(b)
+        for btn, tip in ((self.back_btn, "Back to gallery (Esc)"), (self.prev_btn, "Previous item (Left)"),
+                         (self.play_btn, "Play / Stop video"), (self.next_btn, "Next item (Right)"),
+                         (self.save_btn, "Save As...")):
+            btn.setText("")  # icon only, so everything fits on one row
+            btn.setToolTip(tip)
+        self.back_btn.setText("Back")
+        self.save_btn.setText("Save")
         self.image, self.player = FitLabel(), Player()
         self.stack = QStackedWidget()
         self.stack.addWidget(self.image)
         self.stack.addWidget(self.player)
+        self.tools = QWidget()
+        row = QHBoxLayout(self.tools)
+        row.setContentsMargins(0, 0, 0, 0)
+        for w in (self.back_btn, self.prev_btn, self.play_btn, self.next_btn):
+            row.addWidget(w)
+        row.addWidget(_divider())
+        row.addWidget(self.player.controls, 1)  # seek bar takes the free space
+        row.addWidget(_divider())
+        row.addWidget(self.save_btn)
+        keep = self.player.play_btn.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)
+        self.player.play_btn.setSizePolicy(keep)
+        self.player.play_btn.hide()  # pause button only shows while a video plays
         self.meta = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         self.meta.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lay = QVBoxLayout(self)
-        lay.addLayout(top)
-        lay.addWidget(self.player.controls)
-        lay.addWidget(self.meta)
         lay.addWidget(self.stack, 1)
+        lay.addWidget(self.name)
+        lay.addWidget(self.meta)
 
         self.back_btn.clicked.connect(self.back)
         self.prev_btn.clicked.connect(lambda: self.go(-1))
@@ -327,7 +354,7 @@ class Viewer(QWidget):
         self.player.controls.setEnabled(True)
         self.player.play(it.name, data)
         self.play_btn.setIcon(_std_icon(QStyle.StandardPixmap.SP_MediaStop))
-        self.play_btn.setText("Stop")
+        self.player.play_btn.show()
 
     def stop(self) -> None:
         if self.playing:
@@ -335,7 +362,7 @@ class Viewer(QWidget):
             self.stack.setCurrentWidget(self.image)
         self.player.controls.setEnabled(False)
         self.play_btn.setIcon(_std_icon(QStyle.StandardPixmap.SP_MediaPlay))
-        self.play_btn.setText("Play")
+        self.player.play_btn.hide()
 
 
 class Page(QWidget):
@@ -370,26 +397,46 @@ class Page(QWidget):
         self.pages.addWidget(self.gallery)
         self.pages.addWidget(self.viewer)
 
-        bar = QToolBar()
-        bar.setMovable(False)
-        bar.setIconSize(QSize(18, 18))
-        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        bar.addAction(_std_icon(QStyle.StandardPixmap.SP_FileIcon), "Open ZIP(s)...", lambda: self.open_dialog(True))
-        bar.addAction(_std_icon(QStyle.StandardPixmap.SP_DirOpenIcon), "Open Images/Videos...", lambda: self.open_dialog(False))
-        bar.addSeparator()
-        self.act_prev = bar.addAction(_std_icon(QStyle.StandardPixmap.SP_MediaSkipBackward), "Prev file", lambda: self.step(-1))
-        self.act_next = bar.addAction(_std_icon(QStyle.StandardPixmap.SP_MediaSkipForward), "Next file", lambda: self.step(1))
-        self.act_move = bar.addAction(_std_icon(QStyle.StandardPixmap.SP_ArrowForward), "Move to destination...", self.move_current)
-        self.label = QLabel("  No files opened")
-        bar.addWidget(self.label)
-        self.search = QLineEdit(placeholderText="Search name (try .mp4 or .jpg)...", clearButtonEnabled=True)
-        self.search.setMaximumWidth(280)
+        def button(icon, tip: str, slot) -> QPushButton:
+            b = QPushButton(_std_icon(icon), "")
+            b.setToolTip(tip)
+            b.clicked.connect(lambda: slot())
+            return b
+
+        SP = QStyle.StandardPixmap
+        open_zip = button(SP.SP_FileIcon, "Open ZIP(s)...", lambda: self.open_dialog(True))
+        open_media = button(SP.SP_DirOpenIcon, "Open Images/Videos...", lambda: self.open_dialog(False))
+        self.act_prev = button(SP.SP_ArrowLeft, "Previous file", lambda: self.step(-1))
+        self.act_next = button(SP.SP_ArrowRight, "Next file", lambda: self.step(1))
+        self.act_move = button(SP.SP_DirLinkIcon, "Move file to destination...", self.move_current)
+        open_zip.setText("Open ZIP")
+        open_media.setText("Open media")
+        self.act_move.setText("Move")
+        self.label = QLabel("No files opened")
+        self.label.setContentsMargins(6, 2, 6, 2)
         self.scan = QCheckBox("ClamAV")
         self.scan.setEnabled(bool(shutil.which("clamdscan") or shutil.which("clamscan")))
-        bar.addSeparator()
-        bar.addWidget(self.scan)
-        bar.addWidget(self.search)
+        self.search = QLineEdit(placeholderText="Search name (try .mp4 or .jpg)...", clearButtonEnabled=True)
+        self.search.setFixedWidth(280)
         self.search.textChanged.connect(self.proxy.setFilterFixedString)
+
+        self.gallery_tools = QWidget()  # swapped with viewer.tools depending on the page
+        row = QHBoxLayout(self.gallery_tools)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addStretch(1)
+        row.addWidget(self.scan)
+        row.addWidget(self.search)
+
+        topbar = QWidget(objectName="topbar")
+        topbar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        topbar.setStyleSheet(BAR_STYLE)  # scoped here so dialogs keep their normal look
+        bar = QHBoxLayout(topbar)
+        bar.setContentsMargins(8, 6, 8, 6)
+        bar.setSpacing(4)
+        for w in (open_zip, open_media, _divider(), self.act_prev, self.act_next, self.act_move, _divider()):
+            bar.addWidget(w)
+        bar.addWidget(self.gallery_tools, 1)
+        bar.addWidget(self.viewer.tools, 1)
 
         self.status = QLabel(" ")
         self.status.setContentsMargins(6, 2, 6, 2)
@@ -400,9 +447,12 @@ class Page(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addWidget(bar)
+        lay.addWidget(topbar)
         lay.addWidget(self.pages, 1)
-        lay.addWidget(self.status)
+        foot = QHBoxLayout()
+        foot.addWidget(self.label)
+        foot.addWidget(self.status, 1)
+        lay.addLayout(foot)
 
         self.gallery.clicked.connect(self.open_viewer)
         self.viewer.back.connect(self.show_gallery)
@@ -430,11 +480,13 @@ class Page(QWidget):
         self.act_prev.setEnabled(not busy and self.pos > 0)
         self.act_next.setEnabled(not busy and self.pos < n - 1)
         self.act_move.setEnabled(not busy and cur is not None)
-        self.label.setText(f"  File {self.pos + 1} of {n}: {cur.name}" if cur else "  No files opened")
+        self.label.setText(f"File {self.pos + 1} of {n}: {cur.name}" if cur else "No files opened")
 
     def show_gallery(self) -> None:
         self.viewer.stop()
         self.pages.setCurrentWidget(self.gallery)
+        self.viewer.tools.hide()
+        self.gallery_tools.show()
         for k in self.keys:  # viewer shortcuts must not steal the gallery's arrow keys
             k.setEnabled(False)
 
@@ -444,6 +496,8 @@ class Page(QWidget):
             return
         self.viewer.show_items(items, index.row())
         self.pages.setCurrentWidget(self.viewer)
+        self.gallery_tools.hide()
+        self.viewer.tools.show()
         for k in self.keys:
             k.setEnabled(True)
 
