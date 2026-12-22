@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goblin</title>
+<style>
+:root{
+  --bg:#f5f6f8; --card:#fff; --ink:#1b1f27; --mute:#667085; --line:#e4e7ec; --accent:#4f46e5; --accent-ink:#fff;
+  --ok:#12803c; --ok-bg:#e3f6ea; --warn:#a15c00; --warn-bg:#fff1d6; --bad:#b42318; --bad-bg:#fde8e6;
+  --info:#175cd3; --info-bg:#e5eefc; --run:#6d28d9; --run-bg:#efe7fd; --gray-bg:#eef0f3;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1218; --card:#171b23; --ink:#e8eaee; --mute:#98a2b3; --line:#2a303b; --accent:#7c83ff; --accent-ink:#0f1218;
+  --ok:#5fd68a; --ok-bg:#12301f; --warn:#f5b855; --warn-bg:#3a2a0c; --bad:#ff8f84; --bad-bg:#3b1815;
+  --info:#7fb0ff; --info-bg:#14264a; --run:#b99bff; --run-bg:#2a1d4d; --gray-bg:#232936;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1200px;margin:0 auto;padding:16px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
+h1{font-size:20px;margin:0;display:flex;align-items:center;gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.card h2{font-size:13px;margin:0 0 10px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 12px;border-radius:8px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.danger{background:var(--bad-bg);color:var(--bad);border-color:transparent;font-weight:600}
+button.sm{padding:3px 9px;font-size:12px}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.opts{display:flex;flex-wrap:wrap;gap:14px;align-items:center;color:var(--mute);font-size:13px}
+.opts label{display:flex;gap:6px;align-items:center}
+.opts input[type=number]{width:70px}
+.srcrow{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;padding:5px 0}
+.srcrow>label:first-child{min-width:170px;display:flex;gap:6px;align-items:center}
+.srcrow label{display:flex;gap:6px;align-items:center}
+input.pg{width:110px}
+.localtick{display:flex;gap:6px;align-items:center;margin:2px 0 6px}
+#o-localdirs{width:100%;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical}
+.localbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.badge.local,.badge.on_disk{background:var(--ok-bg);color:var(--ok)}
+input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--gray-bg);color:var(--mute)}
+.pill.run{background:var(--run-bg);color:var(--run)}
+.dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+.run .dot,.badge.downloading .dot{animation:pulse 1.1s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.bar{height:8px;background:var(--gray-bg);border-radius:99px;overflow:hidden;margin:8px 0}
+.bar>i{display:block;height:100%;background:var(--accent);transition:width .4s}
+.bar.ind>i{width:35%!important;animation:slide 1.2s infinite ease-in-out}
+@keyframes slide{0%{margin-left:-35%}100%{margin-left:100%}}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.stat{border:1px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer;background:var(--card);text-align:left}
+.stat b{display:block;font-size:20px}
+.stat span{color:var(--mute);font-size:12px}
+.stat.s-downloading b{color:var(--run)} .stat.s-failed b{color:var(--bad)} .stat.s-done b,.stat.s-downloaded b,.stat.s-on_disk b{color:var(--ok)}
+.group{margin:0 0 6px;color:var(--mute);font-size:12px}
+.grid2{display:grid;grid-template-columns:1fr;gap:12px}
+.active-row{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.active-row:first-child{border-top:0}
+.spin{width:16px;height:16px;border:2px solid var(--run-bg);border-top-color:var(--run);border-radius:50%;animation:rot .8s linear infinite;flex:none}
+@keyframes rot{to{transform:rotate(360deg)}}
+.grow{flex:1;min-width:0}
+.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mute{color:var(--mute)} .small{font-size:12px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:-4px 0 12px}
+.tab{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:8px 14px;color:var(--mute)}
+.tab.on{color:var(--ink);border-color:var(--accent);font-weight:600}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center}
+.tools input[type=search]{flex:1;min-width:180px}
+.tablewrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:12px;color:var(--mute);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+tr.sub>td{background:var(--bg);padding:6px 8px 6px 28px}
+a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;background:var(--gray-bg);color:var(--mute)}
+.badge.links_fetched,.badge.pending{background:var(--info-bg);color:var(--info)}
+.badge.downloaded,.badge.done{background:var(--ok-bg);color:var(--ok)}
+.badge.downloading{background:var(--run-bg);color:var(--run)}
+.badge.failed{background:var(--bad-bg);color:var(--bad)}
+.badge.skipped{background:var(--gray-bg);color:var(--mute)}
+.mini{display:inline-block;width:60px;height:6px;background:var(--gray-bg);border-radius:9px;vertical-align:middle;margin-left:6px;overflow:hidden}
+.mini>i{display:block;height:100%;background:var(--ok)}
+.err{color:var(--bad);font-size:12px;word-break:break-word}
+.pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:10px;color:var(--mute)}
+#log{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#0d1117;color:#d0d7de;border-radius:8px;padding:10px;height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+#log .ERROR{color:#ff8f84} #log .WARNING{color:#f5b855} #log time{color:#6e7681;margin-right:8px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:9px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9}
+.toast.on{opacity:1}
+.empty{padding:22px;text-align:center;color:var(--mute)}
+@media(min-width:900px){.grid2{grid-template-columns:3fr 2fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Goblin <span id="pill" class="pill"><i class="dot"></i><span>Idle</span></span></h1>
+    <div class="actions">
+      <button class="primary" data-run="run" title="scrape → collect links → download">▶ Run everything</button>
+      <button data-run="scrape" title="Read each source's listing and add the requested items">1 · Scrape listings</button>
+      <button data-run="links" title="Open item pages and collect download links">2 · Collect links</button>
+      <button data-run="download" title="Download all pending links">3 · Download</button>
+      <button id="stop" class="danger" hidden>■ Stop</button>
+    </div>
+  </header>
+
+  <div class="card" id="optscard">
+    <div id="envnote" class="mute small" style="margin-bottom:8px">Every setting on this page is saved to <code>.env</code> as you change it; nothing is kept in the browser.</div>
+    <div class="group">Sources &amp; how many items to scrape</div>
+    <div id="srcs"></div>
+    <div class="mute small" style="margin:2px 0 12px">Items, newest first: <code>50</code> = the first 50 · <code>51-100</code> = items 51 to 100 · <code>new:50</code> = 50 items you don’t have yet · blank = default</div>
+    <div class="group">Files I already downloaded myself</div>
+    <label class="localtick"><input id="o-skiplocal" type="checkbox"> <b>Skip items I already have</b> <span class="mute">(check the folders below; unticked = don’t check them)</span></label>
+    <textarea id="o-localdirs" rows="3" spellcheck="false" placeholder="One folder per line, e.g.&#10;D:\Downloads\archive&#10;E:\Backup\files&#10;my_source=F:\only-for-this-source"></textarea>
+    <div class="localbar"><button id="b-scan" class="sm" title="Index these folders now and show what matches">Scan now</button>
+      <span class="mute small">Files must be named <code>ID - name.zip</code> (same as Goblin’s own downloads). Sub-folders are included; unfinished downloads are ignored. Items with a file in these folders get the status <b>on disk</b>.</span></div>
+    <div id="localinfo" class="small" style="margin:6px 0 12px"></div>
+    <div class="opts">
+      <label>Max links <input id="o-limit" type="number" min="1" placeholder="all"></label>
+      <label title="Parallel browsers for downloading files (limited by RAM and per-host max_concurrency)">Download workers <input id="o-workers" type="number" min="1" max="32"></label>
+      <label title="Parallel page fetches when collecting links. Each worker has its own polite delay, so more workers = more requests per minute to the site">Fetch workers <input id="o-lworkers" type="number" min="1" max="16"></label>
+      <label><input id="o-headed" type="checkbox"> Show browser</label>
+      <label title="Ignore the cached HTML when scraping"><input id="o-refresh" type="checkbox"> Ignore cache</label>
+      <button id="reset" class="sm" title="Failed links go back to pending with a fresh attempt budget">↺ Retry all failed</button>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card" id="jobcard">
+      <h2>Current job</h2>
+      <div id="job" class="mute">Nothing running. Pick a step above.</div>
+      <div id="live" class="mute small" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
+      <h2>Downloading now</h2>
+      <div id="active" class="mute">Nothing downloading.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Overview <span class="mute small" style="text-transform:none;letter-spacing:0">· click a number to filter</span></h2>
+    <div class="group">Items (posts)</div>
+    <div class="stats" id="stats-items"></div>
+    <div class="group" style="margin-top:10px">Download links</div>
+    <div class="stats" id="stats-links"></div>
+  </div>
+
+  <div class="card">
+    <div class="tabs">
+      <button class="tab on" data-tab="items">Items</button>
+      <button class="tab" data-tab="links">Links</button>
+      <button class="tab" data-tab="log">Log</button>
+    </div>
+    <div id="pane-items"></div>
+    <div id="pane-links" hidden></div>
+    <div id="pane-log" hidden><div id="log"></div></div>
+  </div>
+  <div class="mute small" id="foot"></div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : '#';
+const PAGE = 50;
+const ST = { running:false, sources:[], view:{tab:'items'},
+  items:{status:'', q:'', page:0}, links:{status:'', q:'', page:0}, expanded:new Set(), subCache:{} , logSince:0 };
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json','X-Goblin':'1'}, body:JSON.stringify(body)};
+  const r = await fetch(path, opt), j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+let tt; function toast(msg) { const t=$('#toast'); t.textContent=msg; t.classList.add('on'); clearTimeout(tt); tt=setTimeout(()=>t.classList.remove('on'),3200); }
+const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
+
+const dur = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s/60); return m ? `${m}m ${s%60}s` : `${s}s`; };
+const parseTs = s => s ? new Date(s.replace(' ','T') + 'Z') : null;
+const ago = s => { const d = parseTs(s); if (!d) return ''; const x = (Date.now()-d)/1000; return x < 5 ? 'just now' : x < 90 ? dur(x)+' ago' : x < 5400 ? Math.round(x/60)+'m ago' : x < 129600 ? Math.round(x/3600)+'h ago' : Math.round(x/86400)+'d ago'; };
+const badge = s => `<span class="badge ${esc(s)}">${s==='downloading'?'<i class="dot"></i>':''}${esc(s.replace('_',' '))}</span>`;
+const host = u => { try { return new URL(u).hostname; } catch { return ''; } };
+
+/* ---------- options / actions ----------
+   Nothing is stored in the browser. The page shows what .env holds and writes every change back to .env. */
+let saveTimer = null;
+function opts() {
+  const num = id => { const v = parseInt($(id).value, 10); return v > 0 ? v : null; };
+  const items = {};
+  $$('#srcs .pg').forEach(i => { if (i.value.trim()) items[i.dataset.src] = i.value.trim(); });
+  return { sources: $$('#srcs input[type=checkbox]:checked').map(i => i.value), items, limit: num('#o-limit'),
+           workers: num('#o-workers'), link_workers: num('#o-lworkers'), skip_local: $('#o-skiplocal').checked,
+           local_dirs: $('#o-localdirs').value.split('\n').map(x => x.trim()).filter(Boolean), headed: $('#o-headed').checked, refresh: $('#o-refresh').checked };
+}
+function saveSettings() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(guard(async () => {
+    const r = await api('/api/settings', opts());
+    $('#envnote').innerHTML = `Saved to <code>${esc(r.settings.env_file)}</code> at ${new Date().toLocaleTimeString()}. Every setting on this page lives there; nothing is kept in the browser.`;
+  }), 500);
+}
+$('#optscard').addEventListener('input', saveSettings);
+$('#optscard').addEventListener('change', saveSettings);
+function applySettings(st) {   // fill the controls from .env (via /api/state)
+  $('#o-limit').value = st.max_links || ''; $('#o-workers').value = st.workers; $('#o-lworkers').value = st.link_workers;
+  $('#o-headed').checked = !!st.headed; $('#o-refresh').checked = !!st.refresh;
+  $('#o-skiplocal').checked = !!st.skip_local; $('#o-localdirs').value = (st.local_dirs || []).join('\n');
+}
+$$('[data-run]').forEach(b => b.onclick = guard(async () => {
+  const o = opts();
+  if (!o.sources.length) throw new Error('Tick at least one source');
+  await api('/api/run', {kind: b.dataset.run, ...o}); toast('Started'); refreshAll();
+}));
+$('#stop').onclick = guard(async () => { await api('/api/stop', {}); toast('Stopping… in-flight downloads will finish'); refreshAll(); });
+$('#reset').onclick = guard(async () => { const r = await api('/api/reset-failed', {}); toast(`${r.reset} failed link(s) set to pending`); refreshAll(); });
+
+function showLocal(r, brief) {
+  let html = `<b>${r.files}</b> file(s) indexed · <b>${r.items_matched}</b> match items in your database · <b>${r.items_on_disk}</b> marked <b>on disk</b>`
+    + ((r.items_new_skipped || r.links_skipped) ? ` · ${r.items_new_skipped} new item(s) and ${r.links_skipped} pending link(s) will be skipped when the box is ticked` : '')
+    + (brief ? ' <span class="mute">(from the last scan)</span>' : '');
+  const warn = [];
+  (r.folders || []).filter(f => !f.exists).forEach(f => warn.push('Folder not found: ' + f.path));
+  if (r.unmatched) warn.push(`${r.unmatched} file(s) ignored because they are not named “ID - name”` + (r.samples && r.samples.length ? ' (e.g. ' + r.samples.join(', ') + ')' : ''));
+  if (r.partial) warn.push(`${r.partial} unfinished download(s) ignored`);
+  if (r.empty) warn.push(`${r.empty} empty file(s) ignored`);
+  if (r.files && !r.items_matched) warn.push('None of these ids match an item in the database yet. Scrape first, or check the file naming.');
+  $('#localinfo').innerHTML = html + warn.map(w => `<div style="color:var(--warn)">⚠ ${esc(w)}</div>`).join('');
+}
+$('#b-scan').onclick = guard(async () => {
+  $('#b-scan').disabled = true; $('#localinfo').textContent = 'Scanning…';
+  try { showLocal(await api('/api/local-scan', {dirs: opts().local_dirs})); refreshAll(); } finally { $('#b-scan').disabled = false; }
+});
+
+document.addEventListener('click', guard(async e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const a = b.dataset.act;
+  if (a === 'dl-item') { await api('/api/download-item', {source:b.dataset.source, item_id:b.dataset.item}); toast('Download started'); refreshAll(); }
+  else if (a === 'retry') { await api('/api/retry-link', {id:+b.dataset.id}); toast('Retrying'); refreshAll(); }
+  else if (a === 'expand') { const k = b.dataset.key; ST.expanded.has(k) ? ST.expanded.delete(k) : ST.expanded.add(k); loadItems(); }
+}));
+
+/* ---------- state ---------- */
+const ITEM_STATS = [['new','New','items'],['links_fetched','Links collected','items'],['downloaded','Downloaded','items'],['on_disk','On disk','items']];
+const LINK_STATS = [['pending','Pending','links'],['downloading','Downloading','links'],['done','Done','links'],['failed','Failed','links'],['skipped','No host config','links'],['standby','Standby (fallback)','links']];
+const PHASE = { scrape:'Scraping listings', links:'Collecting links from item pages', download:'Downloading files' };
+const KIND = { run:'Run everything', scrape:'Scrape', links:'Collect links', download:'Download', retry:'Retry' };
+
+function renderStats(el, defs, totals, tab) {
+  $(el).innerHTML = defs.map(([k, label, t]) => {
+    const n = (totals[t] || {})[k] || 0;
+    return `<button class="stat s-${k}" data-filter="${tab}:${k}"><b>${n}</b><span>${label}</span></button>`;
+  }).join('');
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-filter]'); if (!b) return;
+  const [tab, st] = b.dataset.filter.split(':');
+  ST[tab].status = st; ST[tab].page = 0; setTab(tab); syncControls(tab);
+  tab === 'items' ? loadItems() : loadLinks();
+});
+
+function renderState(s) {
+  const j = s.job, running = !!(j && j.running);
+  ST.running = running;
+  if (!$('#srcs').children.length && s.sources.length) {
+    ST.sources = s.sources;
+    const sel = s.settings.selected_sources || [], spec = s.settings.source_items || {};
+    $('#srcs').innerHTML = s.sources.map(x => {
+      const on = sel.length ? sel.includes(x.id) : x.enabled, pg = spec[x.id] || '';
+      return `<div class="srcrow"><label><input type="checkbox" value="${esc(x.id)}" ${on ? 'checked' : ''}> <b>${esc(x.id)}</b></label>
+        <label class="mute">items <input class="pg" data-src="${esc(x.id)}" value="${esc(pg)}" placeholder="${s.settings.default_items}" size="9" autocomplete="off"></label></div>`;
+    }).join('');
+  }
+  if (!ST.localInit) {
+    ST.localInit = true;
+    applySettings(s.settings);
+    api('/api/local').then(r => { if (r.files) showLocal({...r, folders: [], samples: []}, true); }).catch(() => {});
+  }
+  const pill = $('#pill');
+  pill.className = 'pill' + (running ? ' run' : '');
+  pill.lastElementChild.textContent = running ? (j.cancelling ? 'Stopping…' : 'Running') : 'Idle';
+  $$('[data-run],#reset').forEach(b => b.disabled = running);
+  $('#stop').hidden = !running; $('#stop').disabled = !!(j && j.cancelling);
+
+  // job card
+  const p = s.progress, box = $('#job');
+  if (!j) { box.className = 'mute'; box.textContent = 'Nothing running. Pick a step above.'; }
+  else {
+    box.className = '';
+    const pct = p && p.total ? Math.min(100, Math.round(100 * p.done / p.total)) : 0;
+    let h = `<b>${esc(KIND[j.kind] || j.kind)}</b> <span class="mute">#${j.id} · ${running ? 'running for ' + dur(s.now - j.started) : 'ended ' + dur(s.now - j.finished) + ' ago, took ' + dur(j.finished - j.started)}</span>`;
+    if (running && p && p.phase) {
+      const ind = !p.total;
+      h += `<div class="bar ${ind?'ind':''}"><i style="width:${pct}%"></i></div>
+        <div>${esc(PHASE[p.phase] || p.phase)}${p.total ? ` — <b>${p.done}/${p.total}</b>` : ' …'}
+        <span class="mute"> · ${p.workers ? p.workers + ' workers · ' : ''}${p.ok}${p.phase === 'scrape' ? ' page(s)' : ''} ok · ${p.failed} failed${p.cancelled ? ' · ' + p.cancelled + ' returned to queue' : ''}</span></div>`;
+    } else if (!running) {
+      if (j.error) h += `<div class="err" style="margin-top:6px">⚠ ${esc(j.error)}</div>`;
+      else if (j.result) h += `<div style="margin-top:6px">${Object.entries(j.result).map(([k,v]) => `${esc(k.replace('_',' '))}: <b>${esc(v)}</b>`).join(' · ')}${j.cancelling ? ' · <span class="mute">stopped by you</span>' : ''}</div>`;
+    }
+    box.innerHTML = h;
+  }
+
+  // active downloads
+  const act = $('#active');
+  if (!s.active.length && !s.queued) { act.className = 'mute'; act.textContent = running ? 'Waiting for a free worker…' : 'Nothing downloading.'; }
+  else {
+    act.className = '';
+    const capped = s.queued > 0 && s.hosts.length && s.hosts.every(x => x.active >= x.cap);
+    act.innerHTML = (s.hosts.length ? `<div class="small mute" style="margin-bottom:6px">Host slots: ${s.hosts.map(x => `${esc(x.key)} <b>${x.active}/${x.cap}</b>`).join(' · ')}</div>` : '')
+      + (capped ? `<div class="small" style="color:var(--warn);margin-bottom:6px">⚠ Files are waiting on the per-host limit (<code>max_concurrency</code> in hosts.json), not on your worker count.</div>` : '')
+      + s.active.map(r => `<div class="active-row"><i class="spin"></i><div class="grow">
+        <div class="t"><b>${esc(r.title || r.item_id)}</b></div>
+        <div class="t small mute">${esc(r.source)}:${esc(r.item_id)} · ${esc(host(r.url))} · attempt ${r.attempts}</div></div>
+        <span class="mute small">${dur(r.elapsed)}</span></div>`).join('')
+      + (s.queued ? `<div class="mute small" style="padding-top:8px">+ ${s.queued} queued, waiting for a free worker/host slot</div>` : '');
+  }
+
+  renderStats('#stats-items', ITEM_STATS, s.totals, 'items');
+  renderStats('#stats-links', LINK_STATS, s.totals, 'links');
+  $('#foot').textContent = `Download workers: ${s.settings.workers} · fetch workers: ${s.settings.link_workers} · headless: ${s.settings.headless} · files: ${s.settings.download_dir} · db: ${s.settings.db_path}`;
+}
+
+/* ---------- tables ---------- */
+const statusOpts = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${v===cur?'selected':''}>${l}</option>`).join('');
+const ITEM_FILTERS = [['','All items'],['new','New (no links yet)'],['links_fetched','Links collected'],['downloaded','Downloaded'],['downloading','Has active download'],['failed','Has failed link'],['pending','Has pending link'],['on_disk','On disk']];
+const LINK_FILTERS = [['','All links'],['pending','Pending'],['downloading','Downloading'],['done','Done'],['failed','Failed'],['skipped','No host config'],['standby','Standby (fallback host)']];
+
+function paneShell(tab, filters) {
+  const pane = $('#pane-' + tab), v = ST[tab];
+  if (!pane.dataset.built) {
+    pane.dataset.built = 1;
+    pane.innerHTML = `<div class="tools"><select data-f="${tab}">${statusOpts(filters, v.status)}</select>
+      <input type="search" placeholder="Search title / id / url…" data-q="${tab}"></div><div class="tablewrap" data-body="${tab}"></div><div class="pager" data-pager="${tab}"></div>`;
+    pane.querySelector('select').onchange = e => { v.status = e.target.value; v.page = 0; tab === 'items' ? loadItems() : loadLinks(); };
+    let t; pane.querySelector('input').oninput = e => { clearTimeout(t); t = setTimeout(() => { v.q = e.target.value.trim(); v.page = 0; tab === 'items' ? loadItems() : loadLinks(); }, 250); };
+  }
+}
+function syncControls(tab) { const p = $('#pane-' + tab); if (p.dataset.built) p.querySelector('select').value = ST[tab].status; }
+function pager(tab, total) {
+  const v = ST[tab], from = total ? v.page * PAGE + 1 : 0, to = Math.min(total, (v.page + 1) * PAGE);
+  $(`[data-pager="${tab}"]`).innerHTML = `<span>${from}–${to} of ${total}</span>
+    <button class="sm" data-pg="${tab}:-1" ${v.page ? '' : 'disabled'}>‹ Prev</button><button class="sm" data-pg="${tab}:1" ${to >= total ? 'disabled' : ''}>Next ›</button>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-pg]'); if (!b) return;
+  const [tab, d] = b.dataset.pg.split(':'); ST[tab].page += +d; tab === 'items' ? loadItems() : loadLinks();
+});
+
+const qs = o => Object.entries(o).filter(([, v]) => v !== '' && v != null).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+
+function linkRows(rows, withItem) {
+  return rows.map(r => `<tr>
+    ${withItem ? `<td style="max-width:260px"><div class="t"><b>${esc(r.title || r.item_id)}</b></div><div class="small mute">${esc(r.source)}:${esc(r.item_id)}</div></td>` : ''}
+    <td style="max-width:300px"><div class="t"><a href="${esc(safeUrl(r.url))}" target="_blank" rel="noreferrer noopener" title="${esc(r.url)}">${esc(r.url)}</a></div>
+        <div class="small mute">${esc(r.host_key || 'no host config')}</div></td>
+    <td>${badge(r.status)}</td><td>${r.attempts}</td>
+    <td style="max-width:300px">${r.error ? `<div class="err">${esc(r.error)}</div>` : ''}${r.saved_path ? `<div class="small mute" style="word-break:break-all">${esc(r.saved_path)}</div>` : ''}</td>
+    <td class="mute small">${ago(r.updated_at)}</td>
+    <td>${(r.status === 'failed' || r.status === 'pending') && r.host_key ? `<button class="sm" data-act="retry" data-id="${r.id}" ${ST.running ? 'disabled' : ''}>${r.status === 'failed' ? 'Retry' : 'Download'}</button>` : ''}</td></tr>`).join('');
+}
+const linkHead = withItem => `<thead><tr>${withItem ? '<th>Item</th>' : ''}<th>Link</th><th>Status</th><th>Tries</th><th>Result</th><th>Updated</th><th></th></tr></thead>`;
+
+async function loadItems() {
+  paneShell('items', ITEM_FILTERS);
+  const v = ST.items, d = await api('/api/items?' + qs({status: v.status, q: v.q, limit: PAGE, offset: v.page * PAGE}));
+  const body = $('[data-body="items"]');
+  if (!d.rows.length) body.innerHTML = '<div class="empty">No items match.</div>';
+  else {
+    body.innerHTML = `<table><thead><tr><th>Post</th><th>Status</th><th>Files</th><th>Updated</th><th></th></tr></thead><tbody>` +
+      d.rows.map(r => {
+        const key = r.source + '|' + r.item_id, open = ST.expanded.has(key);
+        const pct = r.links_total ? Math.round(100 * r.links_done / r.links_total) : 0;
+        const busy = r.links_active > 0;
+        return `<tr><td style="max-width:420px"><div class="t"><a href="${esc(safeUrl(r.url))}" target="_blank" rel="noreferrer noopener"><b>${esc(r.title || r.item_id)}</b></a></div>
+            <div class="small mute">${esc(r.source)}:${esc(r.item_id)}${r.author ? ' · ' + esc(r.author) : ''}${r.category ? ' · ' + esc(r.category) : ''}${r.posted_at ? ' · ' + esc(r.posted_at) : ''}</div></td>
+          <td>${badge(busy ? 'downloading' : r.status)}${r.local_files && r.status !== 'on_disk' ? ` <span class="badge local" title="${r.local_files} matching file(s) also found in your local folders at the last scan">file on disk</span>` : ''}${r.links_failed ? ` <span class="badge failed">${r.links_failed} failed</span>` : ''}</td>
+          <td>${r.links_total ? `${r.links_done}/${r.links_total}<span class="mini"><i style="width:${pct}%"></i></span>` : '<span class="mute">—</span>'}</td>
+          <td class="mute small">${ago(r.updated_at)}</td>
+          <td style="white-space:nowrap">${r.links_total && r.links_done < r.links_total ? `<button class="sm" data-act="dl-item" data-source="${esc(r.source)}" data-item="${esc(r.item_id)}" ${ST.running ? 'disabled' : ''}>Download</button> ` : ''}
+            ${r.links_total || r.status !== 'new' ? `<button class="sm" data-act="expand" data-key="${esc(key)}">${open ? '▾' : '▸'} Links</button>` : ''}</td></tr>` +
+          (open ? `<tr class="sub"><td colspan="5"><div data-sub="${esc(key)}">${ST.subCache[key] || '<span class="mute">Loading…</span>'}</div></td></tr>` : '');
+      }).join('') + '</tbody></table>';
+    for (const key of ST.expanded) loadSub(key);
+  }
+  pager('items', d.total);
+}
+async function loadSub(key) {
+  const [source, item_id] = key.split('|'), d = await api('/api/links?' + qs({source, item_id, limit: 200}));
+  const html = d.rows.length ? `<table>${linkHead(false)}<tbody>${linkRows(d.rows, false)}</tbody></table>` : '<span class="mute">No links stored for this item.</span>';
+  ST.subCache[key] = html; const el = document.querySelector(`[data-sub="${CSS.escape(key)}"]`); if (el) el.innerHTML = html;
+}
+async function loadLinks() {
+  paneShell('links', LINK_FILTERS);
+  const v = ST.links, d = await api('/api/links?' + qs({status: v.status, q: v.q, limit: PAGE, offset: v.page * PAGE}));
+  $('[data-body="links"]').innerHTML = d.rows.length ? `<table>${linkHead(true)}<tbody>${linkRows(d.rows, true)}</tbody></table>` : '<div class="empty">No links match.</div>';
+  pager('links', d.total);
+}
+
+/* ---------- log ---------- */
+async function loadLog() {
+  const d = await api('/api/logs?since=' + ST.logSince), el = $('#log');
+  if (d.last < ST.logSince) { el.innerHTML = ''; ST.logSince = 0; return; }
+  ST.logSince = d.last;
+  if (d.entries.length) {
+    const stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+    el.insertAdjacentHTML('beforeend', d.entries.map(r => `<div class="${esc(r.level)}"><time>${new Date(r.t * 1000).toLocaleTimeString()}</time>${esc(r.msg)}</div>`).join(''));
+    while (el.children.length > 2000) el.firstChild.remove();
+    if (stick) el.scrollTop = el.scrollHeight;
+    const last = d.entries[d.entries.length - 1];
+    $('#live').textContent = ST.running ? '› ' + last.msg.slice(0, 160) : '';
+  }
+  if (!ST.running) $('#live').textContent = '';
+}
+
+/* ---------- tabs / loop ---------- */
+function setTab(t) {
+  ST.view.tab = t;
+  $$('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  ['items', 'links', 'log'].forEach(x => $('#pane-' + x).hidden = x !== t);
+  if (t === 'items') loadItems().catch(()=>{}); else if (t === 'links') loadLinks().catch(()=>{}); else { const l = $('#log'); l.scrollTop = l.scrollHeight; }
+}
+$$('.tab').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+let offline = false;
+async function tick() {
+  try {
+    renderState(await api('/api/state')); await loadLog();
+    if (offline) { offline = false; toast('Reconnected'); }
+  } catch (e) { if (!offline) { offline = true; toast('Lost connection to the Goblin server'); } }
+}
+let n = 0;
+async function refreshTable() {
+  try { if (ST.view.tab === 'items') await loadItems(); else if (ST.view.tab === 'links') await loadLinks(); } catch (e) {}
+}
+function refreshAll() { tick(); refreshTable(); }
+setInterval(tick, 1500);
+setInterval(refreshTable, 3000);
+tick(); setTab('items');
+</script>
+</body>
+</html>

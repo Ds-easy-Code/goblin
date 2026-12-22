@@ -1,0 +1,27 @@
+[project]
+name = "automation"
+version = "1.0.0"
+description = "Goblin automation: scrape listings, collect links, download files (desktop page, dashboard and CLI)"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "shared",
+    "beautifulsoup4>=4.12",
+    "curl_cffi>=0.7",
+    "pathvalidate>=3.2",
+    "playwright>=1.66.0",
+    "pyside6>=6.12.1",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+automation = "automation.__main__:main"
+
+[project.entry-points."goblin.plugins"]
+automation = "automation.plugin:plugin"
+
+[tool.uv.sources]
+shared = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.11.0,<0.14.0"]
+build-backend = "uv_build"

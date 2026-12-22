@@ -1,0 +1,33 @@
+[project]
+name = "goblin"
+version = "2.0.0"
+description = "Goblin: media player, folder watcher and download automation. Each package runs on its own or all together."
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+# The monolith loads whichever of these are installed; drop one to leave it out.
+dependencies = [
+    "shared",
+    "player",
+    "automation",
+    "watcher",
+]
+
+[project.scripts]
+goblin = "monolith.main:main"
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+shared = { workspace = true }
+player = { workspace = true }
+automation = { workspace = true }
+watcher = { workspace = true }
+
+[tool.uv.build-backend]
+module-root = ""
+module-name = "monolith"
+
+[build-system]
+requires = ["uv_build>=0.11.0,<0.14.0"]
+build-backend = "uv_build"

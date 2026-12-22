@@ -1,0 +1,617 @@
+"""Player GUI (PySide6): gallery + viewer + file queue. All logic lives in archive.py.
+
+`Page` is a plain QWidget, so it runs on its own (`uv run player`) or inside the monolith.
+"""
+
+import logging
+import multiprocessing as mp
+import os
+import shutil
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+from shared import config, logging_setup
+from shared.paths import output_dir
+from PySide6.QtCore import QAbstractListModel, QBuffer, QIODevice, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QIcon, QImageReader, QKeySequence, QPixmap, QShortcut
+from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
+from PySide6.QtMultimediaWidgets import QVideoWidget
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListView, QMessageBox,
+    QProgressDialog, QProxyStyle, QPushButton, QSizePolicy, QSlider, QStackedWidget, QStyle, QToolBar, QVBoxLayout, QWidget,
+)
+
+from .archive import (
+    IMAGE_EXTS, MAX_IMAGE, MAX_VIDEO, VIDEO_EXTS, Ingest, clamscan, looks_like_video, move_file, save_item,
+)
+
+log = logging.getLogger("goblin.player")
+THUMB = 160
+# Windows' native file dialog can fail or hang (COM); Qt's own dialog doesn't use COM.
+DIALOG_OPTS = QFileDialog.Option.DontUseNativeDialog if sys.platform == "win32" else QFileDialog.Option(0)
+MEDIA_FILTER = "Images and videos (" + " ".join("*" + e for e in IMAGE_EXTS + VIDEO_EXTS) + ");;All files (*)"
+_LOGGING_READY = False
+
+
+def size_text(n: int) -> str:
+    from PySide6.QtCore import QLocale
+    return QLocale().formattedDataSize(n)
+
+
+def _std_icon(pixmap: QStyle.StandardPixmap) -> QIcon:
+    """Built-in Qt standard icon, so buttons need no external assets."""
+    return QApplication.style().standardIcon(pixmap)
+
+
+@lru_cache(maxsize=512)  # decode thumbnails lazily, keep the most recent ones
+def pixmap(jpeg: bytes | None) -> QPixmap:
+    pm = QPixmap()
+    if not (jpeg and pm.loadFromData(jpeg)):
+        pm = QPixmap(THUMB, THUMB)
+        pm.fill(QColor("#23262a"))
+    return pm
+
+
+def _setup_logging() -> None:
+    """Configure file logging once, whether embedded in Goblin or run standalone."""
+    global _LOGGING_READY
+    if _LOGGING_READY:
+        return
+    _LOGGING_READY = True
+    os.environ.setdefault("QT_LOGGING_RULES", "qt.text.font.db=false;qt.gui.icc=false")  # harmless Qt chatter
+    logging_setup.setup_logging()
+
+
+class ItemModel(QAbstractListModel):
+    """Qt only asks for visible rows, so big archives stay smooth."""
+
+    def __init__(self):
+        super().__init__()
+        self.items = []
+
+    def set_items(self, items) -> None:
+        self.beginResetModel()
+        self.items = items
+        self.endResetModel()
+
+    def rowCount(self, parent=None) -> int:
+        return 0 if (parent is not None and parent.isValid()) else len(self.items)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        it = self.items[index.row()]
+        if role == Qt.ItemDataRole.DisplayRole:
+            return ("▶ " if it.kind == "video" else "") + it.name.rsplit("/", 1)[-1]
+        if role == Qt.ItemDataRole.DecorationRole:
+            return pixmap(it.thumb)
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return f"{it.name}\n{size_text(it.size)}  •  {it.date}"
+
+
+class FitLabel(QLabel):
+    """Shows a pixmap scaled down to fit (never scaled up), re-fitting on resize."""
+
+    def __init__(self):
+        super().__init__(alignment=Qt.AlignmentFlag.AlignCenter)
+        self.pm = None
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.setMinimumSize(200, 150)
+
+    def set_pixmap(self, pm: QPixmap | None) -> None:
+        self.pm = pm
+        self.fit()
+
+    def fit(self) -> None:
+        pm = self.pm
+        if pm is None:
+            self.clear()
+        elif pm.width() > self.width() or pm.height() > self.height():
+            self.setPixmap(pm.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        else:
+            self.setPixmap(pm)
+
+    def resizeEvent(self, e) -> None:
+        self.fit()
+        super().resizeEvent(e)
+
+
+class JumpStyle(QProxyStyle):
+    """Clicking a slider jumps there (instead of paging)."""
+
+    def styleHint(self, hint, option=None, widget=None, returnData=None):
+        if hint == QStyle.StyleHint.SH_Slider_AbsoluteSetButtons:
+            return Qt.MouseButton.LeftButton.value
+        return super().styleHint(hint, option, widget, returnData)
+
+
+class Player(QWidget):
+    """Qt Multimedia player fed straight from memory (QBuffer) -- no temp file, no extra DLLs."""
+
+    finished = Signal()  # playback reached the end (Viewer returns to the image view)
+    failed = Signal(str)  # playback error message
+
+    def __init__(self):
+        super().__init__()
+        self.video, self.player, self.audio = QVideoWidget(), QMediaPlayer(self), QAudioOutput(self)
+        self.player.setAudioOutput(self.audio)
+        self.player.setVideoOutput(self.video)
+        self.devices = QMediaDevices(self)  # reports devices being connected/disconnected
+        self.devices.audioOutputsChanged.connect(self._use_default_output)
+        self.buffer = None
+        self.play_btn, self.mute_btn = QPushButton(), QPushButton()
+        self.play_btn.setIcon(_std_icon(QStyle.StandardPixmap.SP_MediaPlay))
+        self.play_btn.setToolTip("Play / Pause")
+        self.mute_btn.setIcon(_std_icon(QStyle.StandardPixmap.SP_MediaVolume))
+        self.mute_btn.setToolTip("Mute")
+        self.slider, self.time = QSlider(Qt.Orientation.Horizontal), QLabel("0:00")
+        self.jump = JumpStyle()  # keep a reference
+        self.slider.setStyle(self.jump)
+        self.time.setFixedWidth(self.time.fontMetrics().horizontalAdvance("000:00 / 000:00") + 8)
+        self.time.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.controls = QWidget()  # placed by the Viewer, above the media
+        self.controls.setEnabled(False)
+        bar = QHBoxLayout(self.controls)
+        bar.setContentsMargins(0, 0, 0, 0)
+        for w in (self.play_btn, self.slider, self.time, self.mute_btn):
+            bar.addWidget(w, 1 if w is self.slider else 0)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.video, 1)
+
+        self.player.durationChanged.connect(lambda d: self.slider.setRange(0, d))
+        self.player.positionChanged.connect(self._tick)
+        self.player.playbackStateChanged.connect(self._sync_play_icon)
+        self.player.errorOccurred.connect(self._on_error)
+        self.player.mediaStatusChanged.connect(self._on_status)
+        self.slider.sliderMoved.connect(self.player.setPosition)
+        self.slider.sliderReleased.connect(lambda: self.player.setPosition(self.slider.value()))
+        self.play_btn.clicked.connect(self.toggle)
+        self.mute_btn.clicked.connect(self.toggle_mute)
+
+    def _use_default_output(self) -> None:
+        """QAudioOutput stays on the device it started with, so move it to the current default."""
+        device = QMediaDevices.defaultAudioOutput()
+        self.audio.setDevice(device)
+        log.info("Audio output: %s", device.description() or "none")
+
+    def _sync_play_icon(self, state) -> None:
+        playing = state == QMediaPlayer.PlaybackState.PlayingState
+        self.play_btn.setIcon(_std_icon(QStyle.StandardPixmap.SP_MediaPause if playing else QStyle.StandardPixmap.SP_MediaPlay))
+
+    def _tick(self, pos: int) -> None:
+        if not self.slider.isSliderDown():
+            self.slider.setValue(pos)
+        s, d = pos // 1000, self.player.duration() // 1000
+        self.time.setText(f"{s // 60}:{s % 60:02d} / {d // 60}:{d % 60:02d}")
+
+    def _on_error(self, err, msg: str) -> None:
+        log.warning("Playback error: %s", msg)
+        self.failed.emit(msg)
+
+    def _on_status(self, status) -> None:
+        if status == QMediaPlayer.MediaStatus.EndOfMedia:
+            self.stop()
+            self.finished.emit()
+
+    def play(self, name: str, data: bytes) -> None:
+        self.stop()  # drop any previous buffer/source first
+        self._use_default_output()
+        self.buffer = QBuffer(self)
+        self.buffer.setData(data)
+        self.buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+        self.player.setSourceDevice(self.buffer, QUrl.fromLocalFile(name))  # the extension hints the format
+        self.player.play()
+
+    def stop(self) -> None:
+        self.player.stop()
+        self.player.setSource(QUrl())
+        if self.buffer is not None:
+            self.buffer.deleteLater()
+            self.buffer = None
+        self.slider.setRange(0, 0)
+        self.slider.setValue(0)
+        self.time.setText("0:00")
+
+    def toggle(self) -> None:
+        playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        self.player.pause() if playing else self.player.play()
+
+    def toggle_mute(self) -> None:
+        self.audio.setMuted(not self.audio.isMuted())
+        muted = self.audio.isMuted()
+        self.mute_btn.setIcon(_std_icon(QStyle.StandardPixmap.SP_MediaVolumeMuted if muted else QStyle.StandardPixmap.SP_MediaVolume))
+
+    def seek(self, delta_ms: int) -> None:
+        self.player.setPosition(max(0, self.player.position() + delta_ms))
+
+
+class Viewer(QWidget):
+    back, save = Signal(), Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.items, self.i = [], 0
+        self.back_btn = QPushButton(_std_icon(QStyle.StandardPixmap.SP_ArrowBack), "Back to gallery")
+        self.prev_btn = QPushButton(_std_icon(QStyle.StandardPixmap.SP_MediaSkipBackward), "Prev")
+        self.play_btn = QPushButton(_std_icon(QStyle.StandardPixmap.SP_MediaPlay), "Play")
+        self.next_btn = QPushButton(_std_icon(QStyle.StandardPixmap.SP_MediaSkipForward), "Next")
+        self.save_btn, self.name = QPushButton(_std_icon(QStyle.StandardPixmap.SP_DialogSaveButton), "Save As..."), QLabel()
+        self.name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        widths = []  # reserve room for the wider of "Play"/"Stop" so neighbours never shift
+        for text, icon in (("Stop", QStyle.StandardPixmap.SP_MediaStop), ("Play", QStyle.StandardPixmap.SP_MediaPlay)):
+            self.play_btn.setText(text)
+            self.play_btn.setIcon(_std_icon(icon))
+            widths.append(self.play_btn.sizeHint().width())
+        self.play_btn.setFixedWidth(max(widths))
+        top = QHBoxLayout()
+        top.addWidget(self.back_btn)
+        top.addWidget(self.name, 1)
+        for b in (self.prev_btn, self.play_btn, self.next_btn, self.save_btn):
+            top.addWidget(b)
+        self.image, self.player = FitLabel(), Player()
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.image)
+        self.stack.addWidget(self.player)
+        self.meta = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
+        self.meta.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        lay = QVBoxLayout(self)
+        lay.addLayout(top)
+        lay.addWidget(self.player.controls)
+        lay.addWidget(self.meta)
+        lay.addWidget(self.stack, 1)
+
+        self.back_btn.clicked.connect(self.back)
+        self.prev_btn.clicked.connect(lambda: self.go(-1))
+        self.next_btn.clicked.connect(lambda: self.go(1))
+        self.play_btn.clicked.connect(self.toggle_play)
+        self.save_btn.clicked.connect(lambda: self.items and self.save.emit(self.items[self.i]))
+        self.player.finished.connect(self.stop)
+        self.player.failed.connect(lambda msg: self.meta.setText(f"Can't play: {msg}"))
+
+    @property
+    def playing(self) -> bool:
+        return self.stack.currentWidget() is self.player
+
+    def show_items(self, items, i: int) -> None:
+        self.items, self.i = items, i
+        self.render()
+
+    def go(self, d: int) -> None:
+        if 0 <= self.i + d < len(self.items):
+            self.i += d
+            self.render()
+
+    def render(self) -> None:
+        self.stop()
+        it = self.items[self.i]
+        log.info("Viewing %s '%s' (%d/%d)", it.kind, it.name, self.i + 1, len(self.items))
+        self.name.setText(f"{it.name}   ({self.i + 1} / {len(self.items)})")
+        self.details = (f"From: {it.source.name}  |  " if it.entry is not None else "") + f"{size_text(it.size)}  |  {it.date}"
+        self.meta.setText(self.details)
+        self.prev_btn.setEnabled(self.i > 0)
+        self.next_btn.setEnabled(self.i < len(self.items) - 1)
+        self.play_btn.setEnabled(it.kind == "video")  # greyed out, not hidden, for images
+        self.image.set_pixmap(pixmap(it.thumb))  # instant preview, replaced below for images
+        if it.kind == "image":
+            self.load_image(it)
+
+    def load_image(self, it) -> None:
+        try:
+            buf = QBuffer()
+            buf.setData(it.read(MAX_IMAGE))
+            buf.open(QIODevice.OpenModeFlag.ReadOnly)
+            reader = QImageReader(buf)
+            reader.setAutoTransform(True)  # EXIF rotation; Qt also enforces its own pixel-allocation limit
+            img = reader.read()
+            if img.isNull():
+                raise ValueError(reader.errorString())
+            self.image.set_pixmap(QPixmap.fromImage(img))
+        except Exception as e:
+            log.warning("Couldn't show '%s': %s", it.name, e)
+            self.meta.setText(f"Couldn't show this image: {e}")
+
+    def toggle_play(self) -> None:
+        if self.playing:
+            return self.stop()
+        it = self.items[self.i]
+        try:
+            data = it.read(MAX_VIDEO)
+            if not looks_like_video(data[:16]):
+                raise ValueError("not a recognised video container")
+        except Exception as e:
+            QMessageBox.warning(self, "Can't play", str(e))
+            return
+        log.info("Playing '%s'", it.name)
+        self.stack.setCurrentWidget(self.player)
+        self.meta.setText(self.details)
+        self.player.controls.setEnabled(True)
+        self.player.play(it.name, data)
+        self.play_btn.setIcon(_std_icon(QStyle.StandardPixmap.SP_MediaStop))
+        self.play_btn.setText("Stop")
+
+    def stop(self) -> None:
+        if self.playing:
+            self.player.stop()
+            self.stack.setCurrentWidget(self.image)
+        self.player.controls.setEnabled(False)
+        self.play_btn.setIcon(_std_icon(QStyle.StandardPixmap.SP_MediaPlay))
+        self.play_btn.setText("Play")
+
+
+class Page(QWidget):
+    """The Player UI as a Goblin page (was the original QMainWindow)."""
+
+    def __init__(self):
+        super().__init__()
+        _setup_logging()
+        self.setWindowTitle("Goblin Player")
+        self.resize(1180, 780)
+        self.queue, self.pos, self.pool, self.ingest, self.dlg = [], -1, None, None, None
+        self.timer = QTimer(self, interval=50)
+        self.timer.timeout.connect(self.poll)
+
+        self.model = ItemModel()
+        self.proxy = QSortFilterProxyModel(self)
+        self.proxy.setSourceModel(self.model)
+        self.proxy.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.gallery = QListView()
+        self.gallery.setModel(self.proxy)
+        self.gallery.setViewMode(QListView.ViewMode.IconMode)
+        self.gallery.setIconSize(QSize(THUMB, THUMB))
+        self.gallery.setGridSize(QSize(THUMB + 24, THUMB + 44))
+        self.gallery.setResizeMode(QListView.ResizeMode.Adjust)
+        self.gallery.setMovement(QListView.Movement.Static)
+        self.gallery.setUniformItemSizes(True)
+        self.gallery.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.gallery.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
+        self.gallery.setFrameShape(QListView.Shape.NoFrame)
+        self.viewer = Viewer()
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.gallery)
+        self.pages.addWidget(self.viewer)
+
+        bar = QToolBar()
+        bar.setMovable(False)
+        bar.setIconSize(QSize(18, 18))
+        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        bar.addAction(_std_icon(QStyle.StandardPixmap.SP_FileIcon), "Open ZIP(s)...", lambda: self.open_dialog(True))
+        bar.addAction(_std_icon(QStyle.StandardPixmap.SP_DirOpenIcon), "Open Images/Videos...", lambda: self.open_dialog(False))
+        bar.addSeparator()
+        self.act_prev = bar.addAction(_std_icon(QStyle.StandardPixmap.SP_MediaSkipBackward), "Prev file", lambda: self.step(-1))
+        self.act_next = bar.addAction(_std_icon(QStyle.StandardPixmap.SP_MediaSkipForward), "Next file", lambda: self.step(1))
+        self.act_move = bar.addAction(_std_icon(QStyle.StandardPixmap.SP_ArrowForward), "Move to destination...", self.move_current)
+        self.label = QLabel("  No files opened")
+        bar.addWidget(self.label)
+        self.search = QLineEdit(placeholderText="Search name (try .mp4 or .jpg)...", clearButtonEnabled=True)
+        self.search.setMaximumWidth(280)
+        self.scan = QCheckBox("ClamAV")
+        self.scan.setEnabled(bool(shutil.which("clamdscan") or shutil.which("clamscan")))
+        bar.addSeparator()
+        bar.addWidget(self.scan)
+        bar.addWidget(self.search)
+        self.search.textChanged.connect(self.proxy.setFilterFixedString)
+
+        self.status = QLabel(" ")
+        self.status.setContentsMargins(6, 2, 6, 2)
+        self._clear_status = QTimer(self)
+        self._clear_status.setSingleShot(True)
+        self._clear_status.timeout.connect(lambda: self.status.setText(" "))
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(bar)
+        lay.addWidget(self.pages, 1)
+        lay.addWidget(self.status)
+
+        self.gallery.clicked.connect(self.open_viewer)
+        self.viewer.back.connect(self.show_gallery)
+        self.viewer.save.connect(self.save_as)
+        self.keys = [QShortcut(QKeySequence(k), self, activated=f) for k, f in (
+            (Qt.Key.Key_Left, lambda: self.viewer.player.seek(-5000) if self.viewer.playing else self.viewer.go(-1)),
+            (Qt.Key.Key_Right, lambda: self.viewer.player.seek(5000) if self.viewer.playing else self.viewer.go(1)),
+            (Qt.Key.Key_Space, lambda: self.viewer.playing and self.viewer.player.toggle()),
+            (Qt.Key.Key_M, lambda: self.viewer.playing and self.viewer.player.toggle_mute()),
+            (Qt.Key.Key_Escape, self.show_gallery))]
+        self.show_gallery()
+
+        app = QApplication.instance()  # Goblin owns the app; make sure the pool dies with it
+        if app is not None:
+            app.aboutToQuit.connect(self.shutdown)
+
+    # -- helpers -----------------------------------------------------------------
+    def say(self, text: str, ms: int = 8000) -> None:
+        self.status.setText(text)
+        self._clear_status.start(ms)
+
+    def refresh(self) -> None:
+        busy = self.ingest is not None
+        n, cur = len(self.queue), (self.queue[self.pos] if 0 <= self.pos < len(self.queue) else None)
+        self.act_prev.setEnabled(not busy and self.pos > 0)
+        self.act_next.setEnabled(not busy and self.pos < n - 1)
+        self.act_move.setEnabled(not busy and cur is not None)
+        self.label.setText(f"  File {self.pos + 1} of {n}: {cur.name}" if cur else "  No files opened")
+
+    def show_gallery(self) -> None:
+        self.viewer.stop()
+        self.pages.setCurrentWidget(self.gallery)
+        for k in self.keys:  # viewer shortcuts must not steal the gallery's arrow keys
+            k.setEnabled(False)
+
+    def open_viewer(self, index) -> None:
+        items = [self.model.items[self.proxy.mapToSource(self.proxy.index(r, 0)).row()] for r in range(self.proxy.rowCount())]
+        if not (0 <= index.row() < len(items)):
+            return
+        self.viewer.show_items(items, index.row())
+        self.pages.setCurrentWidget(self.viewer)
+        for k in self.keys:
+            k.setEnabled(True)
+
+    # -- queue ----------------------------------------------------------------------
+    def open_dialog(self, zips: bool) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Open ZIP file(s)" if zips else "Open images/videos", config.get("PLAYER_DEFAULT_OPEN_DIR"),
+            "ZIP archives (*.zip)" if zips else MEDIA_FILTER, options=DIALOG_OPTS)
+        chosen = [Path(p) for p in paths]
+        if not chosen:
+            return
+        new = [p for p in chosen if p not in self.queue]
+        self.queue += new
+        if new:
+            log.info("Queued %s", ", ".join(p.name for p in new))
+        if self.ingest:
+            self.cancel()
+        self.search.clear()  # an old filter could hide everything in the new file
+        self.pos = self.queue.index(chosen[0])  # show what was just picked, even if already queued
+        self.load_current()
+
+    def step(self, d: int) -> None:
+        if 0 <= self.pos + d < len(self.queue):
+            self.pos += d
+            self.load_current()
+
+    def load_current(self) -> None:
+        while self.pos >= 0 and not self.queue[self.pos].is_file():
+            QMessageBox.warning(self, "File missing", f"'{self.queue[self.pos].name}' no longer exists; removed from queue.")
+            del self.queue[self.pos]
+            self.pos = min(self.pos, len(self.queue) - 1)
+        if self.pos < 0:
+            self.model.set_items([])
+            return self.refresh()
+        path = self.queue[self.pos]
+        self.show_gallery()
+        log.info("Opening %s", path)
+        if self.scan.isChecked():
+            try:
+                threat = clamscan(path)
+            except Exception as e:  # ClamAV missing/broken/timed out: never crash the open path
+                log.warning("ClamAV scan failed for %s: %s", path, e)
+                QMessageBox.warning(self, "ClamAV scan failed", f"{path.name}\n\n{e}\n\nOpening without scanning.")
+                threat = None
+            if threat:
+                QMessageBox.critical(self, "ClamAV flagged this file", f"{path.name}\n\n{threat}\n\nRefusing to open it.")
+                self.model.set_items([])
+                return self.refresh()
+        try:
+            self.pool = self.pool or mp.get_context("spawn").Pool(min(8, os.cpu_count() or 2))
+            self.ingest = Ingest(self.pool, path)
+        except Exception as e:  # UnsafeArchive, BadZipFile, unsupported/oversized file...
+            return self.fail(path, e)
+        self.dlg = QProgressDialog(f"Reading {path.name}…", "Cancel", 0, max(self.ingest.total, 1), self)
+        self.dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        self.dlg.setMinimumDuration(300)
+        self.dlg.canceled.connect(self.cancel)
+        self.refresh()
+        self.timer.start()
+
+    def fail(self, path: Path, e: Exception) -> None:
+        log.warning("Refused/failed %s: %s", path.name, e)
+        QMessageBox.critical(self, "Couldn't open", f"{path.name}\n\n{e}")
+        self.ingest = None
+        self._close_dialog()
+        self.model.set_items([])
+        self.refresh()
+
+    def _close_dialog(self) -> None:
+        dlg, self.dlg = self.dlg, None
+        if dlg is None:
+            return
+        try:
+            dlg.canceled.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+        dlg.close()
+        dlg.deleteLater()
+
+    def cancel(self) -> None:
+        log.info("Cancelled by user")
+        self.timer.stop()
+        self.ingest = None
+        if self.pool:  # queued thumbnail jobs can't be cancelled individually -> recycle the pool
+            self.pool.terminate()
+            self.pool = None
+        self._close_dialog()
+        self.refresh()
+
+    def poll(self) -> None:
+        ing = self.ingest
+        if ing is None:
+            return self.timer.stop()
+        finished = ing.poll()
+        if self.dlg is not None:
+            self.dlg.setValue(ing.done)
+        if not finished:
+            return
+        self.timer.stop()
+        if ing.stalled and self.pool:
+            self.pool.terminate()
+            self.pool = None
+        self._close_dialog()
+        self.ingest = None
+        self.model.set_items(ing.items)
+        notes = ing.notes + ing.errors
+        log.info("%s -> %d items, %d notes/errors", ing.path.name, len(ing.items), len(notes))
+        self.say(f"{len(ing.items)} item(s) from {ing.path.name}" + (f" ({len(notes)} skipped/failed)" if notes else ""))
+        if notes:
+            box = QMessageBox(QMessageBox.Icon.Warning, "Opened with notes", f"Opened {len(ing.items)} item(s); {len(notes)} skipped or failed.", parent=self)
+            box.setDetailedText("\n".join(notes))
+            box.exec()
+        self.refresh()
+
+    # -- save / move ----------------------------------------------------------------
+    def pick_dir(self, title: str, key: str) -> str:
+        start = config.get(key) or config.get("PLAYER_DEFAULT_MOVE_DIR")
+        if not start:  # nothing configured: offer data/outputs/player
+            fallback = output_dir("player")
+            fallback.mkdir(parents=True, exist_ok=True)
+            start = str(fallback)
+        return QFileDialog.getExistingDirectory(self, title, start, options=DIALOG_OPTS | QFileDialog.Option.ShowDirsOnly)
+
+    def with_overwrite_prompt(self, action):
+        """Run action(overwrite); if the target exists ask first. Returns the result or None."""
+        try:
+            try:
+                return action(False)
+            except FileExistsError as e:
+                if QMessageBox.question(self, "File exists", f"'{e}' already exists. Overwrite it?") != QMessageBox.StandardButton.Yes:
+                    return None
+                return action(True)
+        except (OSError, ValueError) as e:
+            log.warning("Operation failed: %s", e)
+            QMessageBox.critical(self, "Failed", str(e))
+
+    def save_as(self, item) -> None:
+        if dest := self.pick_dir("Choose a destination folder", "PLAYER_DEFAULT_SAVE_DIR"):
+            if out := self.with_overwrite_prompt(lambda ow: save_item(item, Path(dest), ow)):
+                self.say(f"Saved to {out}")
+
+    def move_current(self) -> None:
+        if self.ingest or not (0 <= self.pos < len(self.queue)):
+            return
+        src = self.queue[self.pos]
+        if not (dest := self.pick_dir("Move to destination", "PLAYER_DEFAULT_MOVE_DIR")):
+            return
+        dest_dir = Path(dest)
+        if src.resolve().parent == dest_dir.resolve():
+            self.say(f"'{src.name}' is already in that folder")
+            return
+        self.show_gallery()
+        if out := self.with_overwrite_prompt(lambda ow: move_file(src, dest_dir, ow)):
+            del self.queue[self.pos]
+            self.pos = min(self.pos, len(self.queue) - 1)
+            self.say(f"Moved '{src.name}' to {out.parent}")
+            self.load_current()
+
+    def shutdown(self) -> None:
+        """Stop playback and kill workers (called on window close and app quit)."""
+        self.timer.stop()
+        self.viewer.stop()
+        self.ingest = None
+        self._close_dialog()
+        if self.pool:
+            self.pool.terminate()
+            self.pool = None
+
+    def closeEvent(self, e) -> None:
+        self.shutdown()
+        super().closeEvent(e)

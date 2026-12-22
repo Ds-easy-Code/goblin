@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+dist/
+*.egg-info/
+.claude/
+.env
+config/local/
+# Runtime data: logs, databases, downloads. The folders stay (.gitkeep); their contents don't.
+/data/**
+!/data/**/
+!/data/**/.gitkeep
+/downloads/
+.cache/

@@ -1,0 +1,25 @@
+[project]
+name = "player"
+version = "1.0.0"
+description = "Goblin player: safe gallery/viewer for ZIPs of images and videos"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "shared",
+    "av>=13",
+    "pathvalidate>=3.2",
+    "pillow>=12.0.0",
+    "pyside6>=6.12.1",
+]
+
+[project.scripts]
+player = "player.__main__:main"
+
+[project.entry-points."goblin.plugins"]
+player = "player.plugin:plugin"
+
+[tool.uv.sources]
+shared = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.11.0,<0.14.0"]
+build-backend = "uv_build"

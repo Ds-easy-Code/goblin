@@ -1,0 +1,170 @@
+{
+  "hosts": {
+    "example_host": {
+      "match": [
+        "files.example.com"
+      ],
+      "downloader": "playwright_clicks",
+      "max_concurrency": 2,
+      "priority": 1,
+      "options": {
+        "nav_timeout_ms": 60000,
+        "close_popups": true,
+        "filename": {
+          "force_suffix": ".zip",
+          "template": "{prefix} - {name}"
+        },
+        "steps": [
+          {
+            "action": "wait_visible",
+            "target": {
+              "role": "button",
+              "name": "Download"
+            },
+            "timeout_ms": 60000
+          },
+          {
+            "action": "wait_enabled",
+            "target": {
+              "role": "button",
+              "name": "Download"
+            },
+            "timeout_ms": 60000
+          },
+          {
+            "action": "download",
+            "target": {
+              "role": "button",
+              "name": "Download"
+            },
+            "max_tries": 5,
+            "try_timeout_ms": 5000
+          }
+        ]
+      }
+    },
+    "upfiles": {
+      "profile": "file",
+      "match": [
+        "upfiles.com"
+      ],
+      "options": {
+        "wait_ms": 4000
+      }
+    },
+    "frdl": {
+      "profile": "file",
+      "match": [
+        "frdl.io"
+      ],
+      "options": {
+        "wait_ms": 4000
+      }
+    },
+    "torupload": {
+      "profile": "file",
+      "match": [
+        "torupload.com"
+      ]
+    },
+    "myupload": {
+      "profile": "file",
+      "match": [
+        "myupload.us"
+      ]
+    },
+    "cloudfam": {
+      "profile": "file",
+      "match": [
+        "cloudfam.io"
+      ]
+    },
+    "upbin": {
+      "profile": "file",
+      "match": [
+        "upbin.cloud"
+      ]
+    },
+    "streamfiles": {
+      "profile": "file",
+      "match": [
+        "streamfiles.net"
+      ]
+    },
+    "imagetwist": {
+      "profile": "image",
+      "match": [
+        "imagetwist.com"
+      ]
+    },
+    "imagenimage": {
+      "profile": "image",
+      "match": [
+        "imagenimage.com"
+      ]
+    },
+    "streamtape": {
+      "profile": "video",
+      "match": [
+        "streamtape.com"
+      ]
+    },
+    "vidara": {
+      "profile": "video",
+      "match": [
+        "vidara.to"
+      ]
+    },
+    "seen": {
+      "profile": "video",
+      "match": [
+        "seen.st"
+      ]
+    },
+    "luplaylu": {
+      "profile": "video",
+      "match": [
+        "luplaylu.com"
+      ]
+    }
+  },
+  "profiles": {
+    "file": {
+      "downloader": "generic_browser",
+      "max_concurrency": 1
+    },
+    "video": {
+      "profile": "file",
+      "options": {
+        "click_selectors": [
+          "a#btn-download",
+          "a[href*='dl.streamtape']",
+          "a[href*='download' i]",
+          "button[id*='download' i]"
+        ],
+        "media_selectors": [
+          "video[src]",
+          "video source[src]"
+        ],
+        "wait_ms": 2000
+      }
+    },
+    "image": {
+      "profile": "file",
+      "options": {
+        "media_selectors": [
+          "img#img",
+          "img#image",
+          "a#download-link[href]",
+          "img.image-img",
+          "img.centered",
+          "#viewer img",
+          ".image-viewer img"
+        ],
+        "max_clicks": 0,
+        "wait_ms": 1000,
+        "largest_image_fallback": true
+      }
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "profiles": {
+    "forum": {
+      "extractor": "forum",
+      "page_param": "page",
+      "headers": {
+        "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "block_markers": [
+        "just a moment",
+        "checking your browser",
+        "attention required"
+      ],
+      "id_regex": "/topic/(\\d+)(?:-|/|$)",
+      "exclude_same_host": true,
+      "exclude_hosts": [],
+      "selectors": {
+        "category": [
+          "h1.page-title"
+        ],
+        "rows": [
+          "li.row",
+          "tr.row"
+        ],
+        "rows_fallback": [
+          "ol.row-list > li"
+        ],
+        "topic_link": [
+          "a[href*='/topic/']"
+        ],
+        "author": [
+          ".author",
+          "a[href*='/profile/']"
+        ],
+        "time": "time",
+        "post_content": [
+          "article.post [data-role='content']",
+          "[data-role='content']"
+        ]
+      }
+    }
+  },
+  "sources": {
+    "example_source_a": {
+      "profile": "forum",
+      "listing_url": "https://example.com/forum/1-category-a/?sort=newest"
+    },
+    "example_source_b": {
+      "profile": "forum",
+      "listing_url": "https://example.com/forum/2-category-b/?sort=newest",
+      "enabled": false
+    }
+  }
+}
