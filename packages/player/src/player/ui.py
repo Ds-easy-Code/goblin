@@ -644,12 +644,22 @@ class Page(QWidget):
                 overwrite = box.addButton("Overwrite", QMessageBox.ButtonRole.DestructiveRole)
                 keep = box.addButton("Keep both", QMessageBox.ButtonRole.AcceptRole)
                 cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+                view = None
+                if isinstance(new, Path):  # whole files (Move): their media can be shown side by side
+                    view = box.addButton("View media...", QMessageBox.ButtonRole.ActionRole)
                 box.setDefaultButton(keep)  # Enter never destroys anything
                 box.setEscapeButton(cancel)
                 box.exec()
-                if box.clickedButton() not in (overwrite, keep):
+                clicked = box.clickedButton()
+                choice = "overwrite" if clicked is overwrite else "keep" if clicked is keep else None
+                if view is not None and clicked is view:
+                    from .compare_view import CompareDialog  # imported here: it imports this module
+                    dialog = CompareDialog(self, new, Path(dest_dir) / str(e))
+                    dialog.exec()
+                    choice = dialog.choice
+                if choice is None:
                     return None
-                return action(box.clickedButton() is overwrite, box.clickedButton() is keep)
+                return action(choice == "overwrite", choice == "keep")
         except (OSError, ValueError) as e:
             log.warning("Operation failed: %s", e)
             QMessageBox.critical(self, "Failed", str(e))
