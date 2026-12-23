@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFormLayout, QHBoxLayout,
                                QWidget)
 
 from shared import config
+from shared.shortcuts import ShortcutsBox
 
 from .core import listings
 from .core.base import ConfigError, Settings, load_sources, parse_items, parse_pairs
@@ -72,6 +73,7 @@ class AutomationTab(QWidget):
         self.local_dirs.setFixedHeight(70)
         self.local_dirs.textChanged.connect(self._save_dirs)
         layout.addWidget(self.local_dirs)
+        layout.addWidget(ShortcutsBox("automation"))
 
     def _save_dirs(self) -> None:
         dirs = [d.strip() for d in self.local_dirs.toPlainText().splitlines() if d.strip() and "," not in d]

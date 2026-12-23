@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from shared import config
+from shared.shortcuts import ShortcutsBox
 
 # Windows' native file dialog can fail or hang (COM); Qt's own dialog doesn't use COM.
 DIALOG_OPTS = QFileDialog.Option.DontUseNativeDialog if sys.platform == "win32" else QFileDialog.Option(0)
@@ -47,6 +48,7 @@ class PlayerTab(QWidget):
         note = QLabel(f"Saved directly to {config.ENV_FILE}")
         note.setEnabled(False)
         layout.addWidget(note)
+        layout.addWidget(ShortcutsBox("player"))
         layout.addStretch()
 
     def _save_folder(self, key: str, edit: QLineEdit):

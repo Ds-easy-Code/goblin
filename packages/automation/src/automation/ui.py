@@ -2,7 +2,7 @@
 
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
-from shared import jobs
+from shared import jobs, shortcuts
 
 from .jobs import DOWNLOAD, FETCH, JOBS
 
@@ -30,6 +30,9 @@ class Page(QWidget):
         layout.addWidget(self.bar)
         layout.addWidget(self.status)
         layout.addStretch()
+        buttons = {"fetch": self.fetch_btn, "download": self.download_btn, "stop": self.stop_btn}
+        shortcuts.bind(self, "automation", {a: b.click for a, b in buttons.items()},
+                       tips={a: (b, b.text()) for a, b in buttons.items()})
         self.jobs.changed.connect(self._changed)
         self._busy()
 

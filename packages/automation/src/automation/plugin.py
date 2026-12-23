@@ -10,9 +10,13 @@ def _page():
 
 
 def _settings():
+    from PySide6.QtWidgets import QScrollArea
+
     from .settings import AutomationTab
 
-    return AutomationTab()
+    scroll = QScrollArea(widgetResizable=True)  # the tab is taller than small windows
+    scroll.setWidget(AutomationTab())
+    return scroll
 
 
 plugin = Plugin(

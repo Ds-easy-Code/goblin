@@ -12,10 +12,10 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-from shared import config, logging_setup
+from shared import config, logging_setup, shortcuts
 from shared.paths import output_dir
 from PySide6.QtCore import QAbstractListModel, QBuffer, QIODevice, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QIcon, QImageReader, QKeySequence, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QIcon, QImageReader, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
@@ -427,8 +427,6 @@ class Page(QWidget):
         self.act_move.setText("Move")
         self.act_delete = button(SP.SP_TrashIcon, "Delete file (Del)", self.delete_current)
         self.act_delete.setText("Delete")
-        QShortcut(QKeySequence(Qt.Key.Key_Delete), self, activated=self.delete_current).setContext(
-            Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.label = QLabel("No files opened")
         self.label.setContentsMargins(6, 2, 6, 2)
         self.scan = QCheckBox("ClamAV")
@@ -474,12 +472,27 @@ class Page(QWidget):
         self.gallery.clicked.connect(self.open_viewer)
         self.viewer.back.connect(self.show_gallery)
         self.viewer.save.connect(self.save_as)
-        self.keys = [QShortcut(QKeySequence(k), self, activated=f) for k, f in (
-            (Qt.Key.Key_Left, lambda: self.viewer.player.seek(-5000) if self.viewer.playing else self.viewer.go(-1)),
-            (Qt.Key.Key_Right, lambda: self.viewer.player.seek(5000) if self.viewer.playing else self.viewer.go(1)),
-            (Qt.Key.Key_Space, self.space_pressed),
-            (Qt.Key.Key_M, lambda: self.viewer.playing and self.viewer.player.toggle_mute()),
-            (Qt.Key.Key_Escape, self.show_gallery))]
+        seek = self.viewer.player.seek
+        made = shortcuts.bind(self, "player", {
+            "open_zip": open_zip.click, "open_media": open_media.click,
+            "prev_file": self.act_prev.click, "next_file": self.act_next.click,  # click() skips disabled buttons
+            "move": self.act_move.click, "delete": self.act_delete.click,
+            "search": self.search.setFocus, "save": self.viewer.save_btn.click,
+            "prev_item": lambda: seek(-5000) if self.viewer.playing else self.viewer.go(-1),
+            "next_item": lambda: seek(5000) if self.viewer.playing else self.viewer.go(1),
+            "play": self.space_pressed,
+            "mute": lambda: self.viewer.playing and self.viewer.player.toggle_mute(),
+            "back": self.show_gallery,
+        }, tips={
+            "open_zip": (open_zip, "Open ZIP(s)"), "open_media": (open_media, "Open images/videos"),
+            "prev_file": (self.act_prev, "Previous file"), "next_file": (self.act_next, "Next file"),
+            "move": (self.act_move, "Move file"), "delete": (self.act_delete, "Delete file"),
+            "prev_item": (self.viewer.prev_btn, "Previous item"), "next_item": (self.viewer.next_btn, "Next item"),
+            "play": (self.viewer.play_btn, "Play / Stop video"), "back": (self.viewer.back_btn, "Back to gallery"),
+            "save": (self.viewer.save_btn, "Save As"),
+        })
+        # these only work while viewing, so they never steal the gallery's keys
+        self.keys = [made[a] for a in ("save", "prev_item", "next_item", "play", "mute", "back")]
         self.show_gallery()
 
         app = QApplication.instance()  # Goblin owns the app; make sure the pool dies with it
