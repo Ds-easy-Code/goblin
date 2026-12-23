@@ -13,7 +13,6 @@ def _run(kind: str, ctx: JobContext) -> str:
     s = Settings.from_env()
     if s.source_files == (s.root / "config/sources.json",):
         return "Add your listing URLs in Settings → Automation first"
-    s = replace(s, selected_sources=())  # dashboard tick boxes do not apply here
     if kind == "fetch":
         s = replace(s, http_refresh=True)  # listings must be live
     pipe = build_pipeline(s)
