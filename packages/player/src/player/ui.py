@@ -251,6 +251,7 @@ class Viewer(QWidget):
     def __init__(self):
         super().__init__()
         self.items, self.i = [], 0
+        self.wheel = 0  # scroll distance not yet turned into a step
         self.back_btn = QPushButton(_std_icon(QStyle.StandardPixmap.SP_ArrowBack), "Back to gallery")
         self.prev_btn = QPushButton(_std_icon(QStyle.StandardPixmap.SP_MediaSkipBackward), "Prev")
         self.play_btn = QPushButton(_std_icon(QStyle.StandardPixmap.SP_MediaPlay), "Play")
@@ -303,6 +304,17 @@ class Viewer(QWidget):
     def show_items(self, items, i: int) -> None:
         self.items, self.i = items, i
         self.render()
+
+    def wheelEvent(self, event) -> None:
+        """Wheel down: next item. Wheel up: previous item."""
+        delta = event.angleDelta().y()
+        if delta * self.wheel < 0:  # direction changed
+            self.wheel = 0
+        self.wheel += delta
+        if abs(self.wheel) >= 120:  # one mouse notch; touchpads send many small deltas
+            self.go(-1 if self.wheel > 0 else 1)
+            self.wheel = 0
+        event.accept()
 
     def go(self, d: int) -> None:
         if 0 <= self.i + d < len(self.items):
