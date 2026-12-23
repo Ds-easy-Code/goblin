@@ -141,6 +141,7 @@ a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
 
   <div class="card">
     <h2>Overview <span class="mute small" style="text-transform:none;letter-spacing:0">· click a number to filter</span></h2>
+    <label class="small"><input id="o-history" type="checkbox"> Show earlier runs too</label>
     <div class="group">Items (posts)</div>
     <div class="stats" id="stats-items"></div>
     <div class="group" style="margin-top:10px">Download links</div>
@@ -168,6 +169,7 @@ const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : '#';
 const PAGE = 50;
 const ST = { running:false, sources:[], view:{tab:'items'},
   items:{status:'', q:'', page:0}, links:{status:'', q:'', page:0}, expanded:new Set(), subCache:{} , logSince:0 };
+const latest = () => $('#o-history').checked ? '' : 1;  // default: only the current run
 
 async function api(path, body) {
   const opt = body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json','X-Goblin':'1'}, body:JSON.stringify(body)};
@@ -365,7 +367,7 @@ const linkHead = withItem => `<thead><tr>${withItem ? '<th>Item</th>' : ''}<th>L
 
 async function loadItems() {
   paneShell('items', ITEM_FILTERS);
-  const v = ST.items, d = await api('/api/items?' + qs({status: v.status, q: v.q, limit: PAGE, offset: v.page * PAGE}));
+  const v = ST.items, d = await api('/api/items?' + qs({latest: latest(), status: v.status, q: v.q, limit: PAGE, offset: v.page * PAGE}));
   const body = $('[data-body="items"]');
   if (!d.rows.length) body.innerHTML = '<div class="empty">No items match.</div>';
   else {
@@ -394,7 +396,7 @@ async function loadSub(key) {
 }
 async function loadLinks() {
   paneShell('links', LINK_FILTERS);
-  const v = ST.links, d = await api('/api/links?' + qs({status: v.status, q: v.q, limit: PAGE, offset: v.page * PAGE}));
+  const v = ST.links, d = await api('/api/links?' + qs({latest: latest(), status: v.status, q: v.q, limit: PAGE, offset: v.page * PAGE}));
   $('[data-body="links"]').innerHTML = d.rows.length ? `<table>${linkHead(true)}<tbody>${linkRows(d.rows, true)}</tbody></table>` : '<div class="empty">No links match.</div>';
   pager('links', d.total);
 }
@@ -427,7 +429,7 @@ $$('.tab').forEach(b => b.onclick = () => setTab(b.dataset.tab));
 let offline = false;
 async function tick() {
   try {
-    renderState(await api('/api/state')); await loadLog();
+    renderState(await api('/api/state?' + qs({latest: latest()}))); await loadLog();
     if (offline) { offline = false; toast('Reconnected'); }
   } catch (e) { if (!offline) { offline = true; toast('Lost connection to the Goblin server'); } }
 }
@@ -438,6 +440,7 @@ async function refreshTable() {
 function refreshAll() { tick(); refreshTable(); }
 setInterval(tick, 1500);
 setInterval(refreshTable, 3000);
+$('#o-history').onchange = () => { ST.items.page = ST.links.page = 0; refreshAll(); };
 tick(); setTab('items');
 </script>
 </body>

@@ -438,6 +438,8 @@ CREATE TABLE IF NOT EXISTS links (
     UNIQUE (source, item_id, url),
     FOREIGN KEY (source, item_id) REFERENCES items(source, item_id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS ix_links_status ON links(status, host_key);
+-- items seen by the most recent scrape: what the dashboard shows as the current run
+CREATE TABLE IF NOT EXISTS last_run (source TEXT NOT NULL, item_id TEXT NOT NULL, PRIMARY KEY (source, item_id));
 -- files you downloaded by hand ("<item id> - <name>.zip"); rebuilt by every scan, used only when "skip local" is on
 CREATE TABLE IF NOT EXISTS local_files (
     path TEXT PRIMARY KEY, item_id TEXT NOT NULL, source TEXT, name TEXT, size INTEGER, mtime REAL);
@@ -497,6 +499,11 @@ class SqliteStore:
         with self._conn() as c:
             return c.execute(sql, args).rowcount
 
+    _IN_RUN = "EXISTS (SELECT 1 FROM last_run r WHERE r.source={t}.source AND r.item_id={t}.item_id)"
+
+    def start_run(self) -> None:
+        self._exec("DELETE FROM last_run")
+
     def upsert_items(self, items: Iterable[Item]) -> int:
         rows = [(i.source, i.item_id, i.title, i.author, i.category, i.url, i.posted_at,
                  json.dumps(i.extra) if i.extra else None) for i in items]
@@ -506,6 +513,7 @@ class SqliteStore:
                 "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(source,item_id) DO UPDATE SET "
                 "title=excluded.title, author=excluded.author, category=excluded.category, "
                 "url=excluded.url, posted_at=excluded.posted_at, updated_at=CURRENT_TIMESTAMP", rows)
+            c.executemany("INSERT OR IGNORE INTO last_run VALUES (?,?)", [r[:2] for r in rows])
         return len(rows)
 
     def items_needing_links(self, source: str, limit: int | None = None, skip_local: bool = False) -> list[Item]:
@@ -675,8 +683,8 @@ class SqliteStore:
     _HAS = "EXISTS (SELECT 1 FROM links l WHERE l.source=i.source AND l.item_id=i.item_id AND l.status='{}')"
 
     def list_items(self, source: str | None = None, status: str | None = None, q: str | None = None,
-                   limit: int = 50, offset: int = 0) -> tuple[int, list[dict]]:
-        where: list[str] = []
+                   limit: int = 50, offset: int = 0, latest: bool = False) -> tuple[int, list[dict]]:
+        where: list[str] = [self._IN_RUN.format(t="i")] if latest else []
         args: list = []
         if source:
             where.append("i.source=?"); args.append(source)
@@ -700,8 +708,9 @@ class SqliteStore:
         return total, [dict(r) for r in rows]
 
     def list_links(self, status: str | None = None, source: str | None = None, q: str | None = None,
-                   item: tuple[str, str] | None = None, limit: int = 50, offset: int = 0) -> tuple[int, list[dict]]:
-        where: list[str] = []
+                   item: tuple[str, str] | None = None, limit: int = 50, offset: int = 0,
+                   latest: bool = False) -> tuple[int, list[dict]]:
+        where: list[str] = [self._IN_RUN.format(t="l")] if latest else []
         args: list = []
         if status:
             where.append("l.status=?"); args.append(status)
@@ -730,10 +739,11 @@ class SqliteStore:
                 "LEFT JOIN items i ON i.source=l.source AND i.item_id=l.item_id "
                 f"WHERE l.id IN ({','.join('?' * len(ids))})", list(ids))]
 
-    def stats(self) -> dict[str, dict[str, int]]:
+    def stats(self, latest: bool = False) -> dict[str, dict[str, int]]:
+        where = lambda t: f" WHERE {self._IN_RUN.format(t=t)}" if latest else ""
         with self._conn() as c:
             return {t: {f"{r['source']}:{r['status']}": r["n"] for r in c.execute(
-                f"SELECT source, status, COUNT(*) n FROM {t} GROUP BY source, status")}
+                f"SELECT source, status, COUNT(*) n FROM {t}{where(t)} GROUP BY source, status")}
                 for t in ("items", "links")}
 
     def table_names(self) -> list[str]:

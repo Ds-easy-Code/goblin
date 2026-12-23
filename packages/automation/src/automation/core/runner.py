@@ -98,6 +98,7 @@ class Pipeline:
         srcs = self.select(ids)
         plan = {src.id: self.item_spec(src, items) for src in srcs}
         self._phase("scrape", sum(spec.count for spec in plan.values()))
+        self.store.start_run()  # history is kept; the dashboard just shows this run
         for src in srcs:
             spec = plan[src.id]
             log(f"[{src.id}] scraping {spec}")

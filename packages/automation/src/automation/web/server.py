@@ -149,9 +149,9 @@ class App:
         except ConfigError:
             return []
 
-    def state(self) -> dict:
+    def state(self, latest: bool = False) -> dict:
         totals: dict[str, dict[str, int]] = {"items": {}, "links": {}}
-        for table, rows in self.store.stats().items():
+        for table, rows in self.store.stats(latest).items():
             for key, n in rows.items():
                 st = key.rsplit(":", 1)[1]
                 totals[table][st] = totals[table].get(st, 0) + n
@@ -307,7 +307,7 @@ def make_handler(app: App):
                 if u.path in ("/", "/index.html"):
                     return self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
                 if u.path == "/api/state":
-                    return self._send(200, app.state())
+                    return self._send(200, app.state(latest=q.get("latest") == "1"))
                 if u.path == "/api/local":
                     return self._send(200, app.local_summary())
                 if u.path == "/api/logs":
@@ -315,11 +315,13 @@ def make_handler(app: App):
                     return self._send(200, {"entries": rows, "last": last})
                 limit, offset = _int(q.get("limit"), 1, 500) or 50, _int(q.get("offset"), 0) or 0
                 if u.path == "/api/items":
-                    total, rows = app.store.list_items(q.get("source"), q.get("status"), q.get("q"), limit, offset)
+                    total, rows = app.store.list_items(q.get("source"), q.get("status"), q.get("q"), limit, offset,
+                                                       latest=q.get("latest") == "1")
                     return self._send(200, {"total": total, "rows": rows})
                 if u.path == "/api/links":
                     item = (q["source"], q["item_id"]) if q.get("item_id") and q.get("source") else None
-                    total, rows = app.store.list_links(q.get("status"), q.get("source"), q.get("q"), item, limit, offset)
+                    total, rows = app.store.list_links(q.get("status"), q.get("source"), q.get("q"), item, limit, offset,
+                                                       latest=q.get("latest") == "1")
                     return self._send(200, {"total": total, "rows": rows})
                 self._send(404, {"error": "not found"})
             except Exception as exc:
