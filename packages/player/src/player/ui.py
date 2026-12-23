@@ -464,7 +464,7 @@ class Page(QWidget):
         self.keys = [QShortcut(QKeySequence(k), self, activated=f) for k, f in (
             (Qt.Key.Key_Left, lambda: self.viewer.player.seek(-5000) if self.viewer.playing else self.viewer.go(-1)),
             (Qt.Key.Key_Right, lambda: self.viewer.player.seek(5000) if self.viewer.playing else self.viewer.go(1)),
-            (Qt.Key.Key_Space, lambda: self.viewer.playing and self.viewer.player.toggle()),
+            (Qt.Key.Key_Space, self.space_pressed),
             (Qt.Key.Key_M, lambda: self.viewer.playing and self.viewer.player.toggle_mute()),
             (Qt.Key.Key_Escape, self.show_gallery))]
         self.show_gallery()
@@ -664,6 +664,15 @@ class Page(QWidget):
             self.pos = min(self.pos, len(self.queue) - 1)
             self.say(f"Moved '{src.name}' to {out.parent}")
             self.load_current()
+
+    def space_pressed(self) -> None:
+        """Space: start the video, then pause / resume it."""
+        if self.pages.currentWidget() is not self.viewer:
+            return
+        if self.viewer.playing:
+            self.viewer.player.toggle()
+        else:
+            self.viewer.play_btn.click()  # does nothing for images (button is disabled)
 
     def delete_current(self) -> None:
         if self.ingest or not (0 <= self.pos < len(self.queue)):
