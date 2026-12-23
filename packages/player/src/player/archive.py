@@ -6,6 +6,7 @@ originals are re-read from disk on demand through `Item.open()`.
 """
 
 import logging
+import hashlib
 import os
 import shutil
 import subprocess
@@ -206,11 +207,60 @@ def _safe_name(name: str) -> str:
     return sanitize_filename(base, platform="universal") or "goblin_export"
 
 
-def save_item(item: Item, dest_dir: Path, overwrite: bool = False) -> Path:
+def _free_path(path: Path) -> Path:
+    """path itself if unused, else 'name (1).ext', 'name (2).ext', ..."""
+    free, n = path, 1
+    while free.exists():
+        free = path.with_name(f"{path.stem} ({n}){path.suffix}")
+        n += 1
+    return free
+
+
+def _digest(opener) -> tuple[int, str]:
+    size, h = 0, hashlib.sha256()
+    with opener() as f:
+        while chunk := f.read(1 << 20):
+            size += len(chunk)
+            h.update(chunk)
+    return size, h.hexdigest()
+
+
+def _zip_entries(path: Path) -> dict[str, tuple[int, int]]:
+    with zipfile.ZipFile(path) as z:
+        return {i.filename: (i.file_size, i.CRC) for i in z.infolist() if not i.is_dir()}
+
+
+def compare(new, existing: Path) -> tuple[str, str]:
+    """(summary, details) of how `new` (a Path or an Item) differs from the existing file."""
+    existing = Path(existing)
+    new_path = new if isinstance(new, Path) else None
+    new_size, new_hash = _digest((lambda: open(new, "rb")) if new_path else new.open)
+    old_size, old_hash = _digest(lambda: open(existing, "rb"))
+    if new_hash == old_hash:
+        return f"The two files are identical ({new_size:,} bytes).", ""
+    stamp = lambda p: f", changed {datetime.fromtimestamp(p.stat().st_mtime):%d %b %Y %H:%M}"
+    summary = (f"The files are different.\n\nNew: {new_size:,} bytes{stamp(new_path) if new_path else ''}\n"
+               f"Existing: {old_size:,} bytes{stamp(existing)}")
+    if not (new_path and existing.suffix.lower() == ".zip"):
+        return summary, ""
+    try:
+        a, b = _zip_entries(new_path), _zip_entries(existing)
+    except (OSError, zipfile.BadZipFile):
+        return summary + "\n\nCould not list the ZIP contents.", ""
+    groups = (("Only in new", sorted(a.keys() - b.keys())), ("Only in existing", sorted(b.keys() - a.keys())),
+              ("Changed", sorted(k for k in a.keys() & b.keys() if a[k] != b[k])))
+    summary += "\n\n" + " | ".join(f"{title}: {len(names)}" for title, names in groups)
+    details = "\n\n".join(f"{title}:\n" + "\n".join(names) for title, names in groups if names)
+    return summary, details
+
+
+def save_item(item: Item, dest_dir: Path, overwrite: bool = False, keep_both: bool = False) -> Path:
     """Stream an item's original bytes into dest_dir under a safe, flat filename."""
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / _safe_name(item.name)
+    if keep_both:
+        dest = _free_path(dest)
     if dest.exists() and not overwrite:
         raise FileExistsError(dest.name)
     tmp = dest.with_name(dest.name + ".part")
@@ -224,12 +274,14 @@ def save_item(item: Item, dest_dir: Path, overwrite: bool = False) -> Path:
     return dest
 
 
-def move_file(src: Path, dest_dir: Path, overwrite: bool = False) -> Path:
+def move_file(src: Path, dest_dir: Path, overwrite: bool = False, keep_both: bool = False) -> Path:
     """Move a whole opened file into dest_dir (shutil.move also handles other drives)."""
     src, dest_dir = Path(src), Path(dest_dir)
     dest = dest_dir / _safe_name(src.name)
     if src.resolve() == dest.resolve():
         raise ValueError(f"'{src.name}' is already in '{dest_dir}'")
+    if keep_both:
+        dest = _free_path(dest)
     if dest.exists() and not overwrite:
         raise FileExistsError(dest.name)
     shutil.move(src, dest)
@@ -243,15 +295,11 @@ def delete_file(src: Path, trash_dir: Path) -> Path:
     trash_dir.mkdir(parents=True, exist_ok=True)
     if src.resolve().parent == trash_dir.resolve():
         raise ValueError(f"'{src.name}' is already in the delete folder")
-    dest, n = trash_dir / _safe_name(src.name), 1
-    stem, suffix = dest.stem, dest.suffix
-    while dest.exists():
-        dest = trash_dir / f"{stem} ({n}){suffix}"
-        n += 1
+    dest = _free_path(trash_dir / _safe_name(src.name))
     shutil.move(src, dest)
     log.info("Deleted %s -> %s", src, dest)
     return dest
 
 
-__all__ = ["delete_file", "Item", "Ingest", "UnsafeArchive", "audit_zip", "clamscan", "move_file", "save_item",
+__all__ = ["compare", "delete_file", "Item", "Ingest", "UnsafeArchive", "audit_zip", "clamscan", "move_file", "save_item",
            "looks_like_video", "IMAGE_EXTS", "VIDEO_EXTS", "MAX_IMAGE", "MAX_VIDEO"]

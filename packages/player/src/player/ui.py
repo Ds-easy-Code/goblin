@@ -7,6 +7,7 @@ import logging
 import multiprocessing as mp
 import os
 import shutil
+import zipfile
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -23,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from .archive import (
-    IMAGE_EXTS, MAX_IMAGE, MAX_VIDEO, VIDEO_EXTS, Ingest, clamscan, looks_like_video, delete_file, move_file, save_item,
+    IMAGE_EXTS, MAX_IMAGE, MAX_VIDEO, VIDEO_EXTS, Ingest, clamscan, looks_like_video, compare, delete_file, move_file, save_item,
 )
 
 log = logging.getLogger("goblin.player")
@@ -626,22 +627,36 @@ class Page(QWidget):
             start = str(fallback)
         return QFileDialog.getExistingDirectory(self, title, start, options=DIALOG_OPTS | QFileDialog.Option.ShowDirsOnly)
 
-    def with_overwrite_prompt(self, action):
-        """Run action(overwrite); if the target exists ask first. Returns the result or None."""
+    def with_overwrite_prompt(self, action, new, dest_dir: Path):
+        """Run action(overwrite, keep_both); if the target exists ask first. Returns the result or None."""
         try:
             try:
-                return action(False)
+                return action(False, False)
             except FileExistsError as e:
-                if QMessageBox.question(self, "File exists", f"'{e}' already exists. Overwrite it?") != QMessageBox.StandardButton.Yes:
+                box = QMessageBox(QMessageBox.Icon.Question, "File exists", f"'{e}' already exists.", parent=self)
+                try:  # show what is in the other file before choosing
+                    summary, details = compare(new, Path(dest_dir) / str(e))
+                except (OSError, ValueError, zipfile.BadZipFile) as err:
+                    summary, details = f"Could not compare the files: {err}", ""
+                box.setInformativeText(summary)
+                if details:
+                    box.setDetailedText(details)
+                overwrite = box.addButton("Overwrite", QMessageBox.ButtonRole.DestructiveRole)
+                keep = box.addButton("Keep both", QMessageBox.ButtonRole.AcceptRole)
+                cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+                box.setDefaultButton(keep)  # Enter never destroys anything
+                box.setEscapeButton(cancel)
+                box.exec()
+                if box.clickedButton() not in (overwrite, keep):
                     return None
-                return action(True)
+                return action(box.clickedButton() is overwrite, box.clickedButton() is keep)
         except (OSError, ValueError) as e:
             log.warning("Operation failed: %s", e)
             QMessageBox.critical(self, "Failed", str(e))
 
     def save_as(self, item) -> None:
         if dest := self.pick_dir("Choose a destination folder", "PLAYER_DEFAULT_SAVE_DIR"):
-            if out := self.with_overwrite_prompt(lambda ow: save_item(item, Path(dest), ow)):
+            if out := self.with_overwrite_prompt(lambda ow, keep: save_item(item, Path(dest), ow, keep), item, Path(dest)):
                 self.say(f"Saved to {out}")
 
     def move_current(self) -> None:
@@ -659,7 +674,7 @@ class Page(QWidget):
             self.say(f"'{src.name}' is already in that folder")
             return
         self.show_gallery()
-        if out := self.with_overwrite_prompt(lambda ow: move_file(src, dest_dir, ow)):
+        if out := self.with_overwrite_prompt(lambda ow, keep: move_file(src, dest_dir, ow, keep), src, dest_dir):
             del self.queue[self.pos]
             self.pos = min(self.pos, len(self.queue) - 1)
             self.say(f"Moved '{src.name}' to {out.parent}")
