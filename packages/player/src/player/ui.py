@@ -15,7 +15,7 @@ from pathlib import Path
 from shared import config, logging_setup, shortcuts
 from shared.paths import output_dir
 from PySide6.QtCore import QAbstractListModel, QBuffer, QIODevice, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QIcon, QImageReader, QPixmap
+from PySide6.QtGui import QColor, QIcon, QImageReader, QPainter, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
@@ -40,9 +40,20 @@ def size_text(n: int) -> str:
     return QLocale().formattedDataSize(n)
 
 
+DISABLED_GREY = "#B4B8BF"
+
+
 def _std_icon(pixmap: QStyle.StandardPixmap) -> QIcon:
     """Built-in Qt standard icon, so buttons need no external assets."""
-    return QApplication.style().standardIcon(pixmap)
+    icon = QApplication.style().standardIcon(pixmap)
+    grey = icon.pixmap(64, 64)
+    painter = QPainter(grey)  # repaint the icon's shape in flat grey for the unclickable state
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(grey.rect(), QColor(DISABLED_GREY))
+    painter.end()
+    icon = QIcon(icon.pixmap(64, 64))
+    icon.addPixmap(grey, QIcon.Mode.Disabled)
+    return icon
 
 
 @lru_cache(maxsize=512)  # decode thumbnails lazily, keep the most recent ones
@@ -68,6 +79,7 @@ def _setup_logging() -> None:
 BAR_STYLE = """
 #topbar { border-bottom: 1px solid palette(mid); }
 #topbar QPushButton { min-height: 30px; min-width: 22px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; }
+#topbar QPushButton:disabled { color: #B4B8BF; }
 #topbar QPushButton:hover { background: palette(midlight); border-color: palette(mid); }
 #topbar QPushButton:pressed { background: palette(mid); }
 #topbar QLineEdit { min-height: 28px; padding: 0 8px; border: 1px solid palette(mid); border-radius: 6px; }
