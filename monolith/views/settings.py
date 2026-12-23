@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QTabWidget,
     QVBoxLayout,
@@ -60,6 +61,9 @@ class LoggingTab(QWidget):
         open_btn = QPushButton("Open Folder")
         open_btn.clicked.connect(self._open_folder)
         path_row.addWidget(open_btn)
+        clear_btn = QPushButton("Clear Logs")
+        clear_btn.clicked.connect(self._clear_logs)
+        path_row.addWidget(clear_btn)
         path_row.addStretch()
         layout.addLayout(path_row)
 
@@ -67,6 +71,18 @@ class LoggingTab(QWidget):
         note.setEnabled(False)
         layout.addWidget(note)
         layout.addStretch()
+
+    def _clear_logs(self):
+        answer = QMessageBox.question(
+            self, "Clear logs", f"Permanently clear all logs in {logging_setup.LOG_DIR}?",
+            defaultButton=QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        cleared, skipped = logging_setup.clear_logs()
+        text = f"Cleared {cleared} file(s)."
+        if skipped:
+            text += f" {skipped} file(s) are in use and were left."
+        QMessageBox.information(self, "Clear logs", text)
 
     def _open_folder(self):
         logging_setup.LOG_DIR.mkdir(parents=True, exist_ok=True)

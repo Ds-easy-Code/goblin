@@ -12,6 +12,7 @@ Keep this module import-safe without Qt: worker processes may import it.
 import logging
 import logging.handlers
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -121,6 +122,28 @@ def capture_console() -> None:
             ctypes.windll.kernel32.SetStdHandle(std_id, ctypes.c_void_p(msvcrt.get_osfhandle(fd)))
     sys.stdout = open(1, "w", encoding="utf-8", errors="replace", buffering=1, closefd=False)
     sys.stderr = open(2, "w", encoding="utf-8", errors="replace", buffering=1, closefd=False)
+
+
+def clear_logs() -> tuple[int, int]:
+    """Empty the current logs, delete old copies and failure captures. Returns (cleared, skipped).
+
+    Current ``*.log`` files are truncated, not deleted, because a running handler holds them open.
+    """
+    cleared = skipped = 0
+    for path in [*LOG_DIR.glob("*.log*"), *LOG_DIR.glob("failures/**/*")]:
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            if path.suffix == ".log" and path.parent == LOG_DIR:
+                os.truncate(path, 0)
+            elif path.parent != LOG_DIR or re.search(r"\.log\.\d+$", path.name):
+                path.unlink()
+            else:
+                continue
+            cleared += 1
+        except OSError:  # Windows: another process still has it open
+            skipped += 1
+    return cleared, skipped
 
 
 def set_enabled(enabled: bool) -> None:
